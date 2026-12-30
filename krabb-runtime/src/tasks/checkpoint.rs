@@ -147,15 +147,5 @@ fn last_draft(store: &state::Store, id: &str) -> Option<String> {
     let start =
         messages.iter().rposition(|message| message.id == format!("{id}-step-{}", task.step))?;
 
-    messages[start..].iter().rev().find_map(|message| {
-        if message.role != Role::Assistant
-            || message.content.iter().any(|content| matches!(content, Content::ToolCall { .. }))
-        {
-            return None;
-        }
-
-        let text = super::input::text(message);
-
-        (!text.trim().is_empty()).then_some(text)
-    })
+    super::work::draft(&messages[start..])
 }

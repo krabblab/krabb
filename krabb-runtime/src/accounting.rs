@@ -48,6 +48,26 @@ pub(crate) fn remaining(
     }
 }
 
+/// Why a task has no time left, with the allowance it had.
+pub(crate) fn exhausted(
+    store: &Arc<Mutex<state::Store>>,
+    run: Option<&Run>,
+    policy: Policy,
+) -> Result<Blocked, PluginError> {
+    let store = store.lock().map_err(|_| crate::state::POISONED)?;
+
+    let limit = run
+        .and_then(|run| store.tasks.get(&run.id)?.budget.as_ref()?.limit(policy))
+        .or(policy.allowance)
+        .unwrap_or_default();
+
+    Ok(Blocked(format!(
+        "The task has used its inference allowance of {} (`inference.task_seconds`). Its goal and \
+         results are saved. Give it more time with `/task extend`, then resume it.",
+        krabb_date::format_duration(limit / 1_000)
+    )))
+}
+
 pub(crate) struct Account {
     store: Arc<Mutex<state::Store>>,
     id: String,

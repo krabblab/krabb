@@ -165,6 +165,8 @@ impl Store {
 
             if next == TaskStatus::Queued || task.observing() {
                 task.failures = 0;
+                task.stalls = 0;
+                task.unsaved = 0;
                 task.next = now();
             }
 

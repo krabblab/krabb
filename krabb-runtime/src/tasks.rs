@@ -4,9 +4,11 @@ mod defer;
 pub(super) mod dialog;
 mod foreground;
 pub(super) mod input;
+mod limit;
 mod policy;
 #[cfg(all(test, unix))]
 mod tests;
+pub(super) mod work;
 mod worker;
 
 pub(super) use checkpoint::{NAME as CHECKPOINT, apply, tool as checkpoint_tool};
@@ -16,10 +18,11 @@ pub(super) use control::{
 };
 
 pub(super) use foreground::{Answer, Failure, Foreground};
+pub(super) use limit::{Limit, Reached, Spent};
 pub(super) use worker::{Context, run};
 
 use super::*;
-use state::{Task, TaskStatus};
+use state::{STALL_LIMIT, Task, TaskStatus, UNSAVED_LIMIT};
 
 #[derive(Default)]
 pub(super) struct Signals {
@@ -132,6 +135,9 @@ pub(super) fn record(route: &routing::Route, context: &Value) -> Result<Task, Pl
         status: TaskStatus::Queued,
         unsafe_step: false,
         uncertain: false,
+        checkpointed: Some(0),
+        stalls: 0,
+        unsaved: 0,
         commands: Vec::new(),
         restart: false,
         step: 0,

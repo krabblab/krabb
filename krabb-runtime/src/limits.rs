@@ -6,6 +6,10 @@ use std::{ops::RangeInclusive, time::Duration};
 const MEBIBYTE: u64 = 1024 * 1024;
 /// The longest history that a setting may ask for.
 pub(crate) const MOST_MESSAGES: usize = 10_000;
+/// What a turn may use of a model that reports a small window, or none.
+const USUAL_TURN_TOKENS: u64 = 128_000;
+/// Twice the largest windows of today, so that a setting can also raise what they give.
+const MOST_TURN_TOKENS: u64 = 4_096_000;
 const PROMPT_BYTES: usize = 4 * 1024;
 /// The longest a shell command may run in a reply, and in a step of a task. Both stay
 /// below the time that a tool has there, 300 and 600 seconds.
@@ -22,8 +26,10 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) struct Config {
     /// Steps with tools in one reply.
     pub steps: usize,
-    /// Input and output tokens of all steps of one turn together.
-    pub turn_tokens: u64,
+    /// Input and output tokens of all steps of one turn together. Without it, the turn follows
+    /// the window of its model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_tokens: Option<u64>,
     /// Tokens that the model may write in one step.
     pub reply_tokens: u64,
     /// How long one request to a model may take. Without it, each provider has its own time.
@@ -55,7 +61,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             steps: 8,
-            turn_tokens: 128_000,
+            turn_tokens: None,
             reply_tokens: 4_096,
             reply_seconds: None,
             shell_seconds: krabb_core::limits::SHELL_USUAL.as_secs(),
@@ -80,8 +86,11 @@ impl Config {
 
     pub fn validate(&self) -> Result<(), String> {
         within("steps", self.steps as u64, 1..=32)?;
-        within("turn_tokens", self.turn_tokens, 16_000..=1_024_000)?;
         within("reply_tokens", self.reply_tokens, 256..=32_768)?;
+
+        if let Some(tokens) = self.turn_tokens {
+            within("turn_tokens", tokens, 16_000..=MOST_TURN_TOKENS)?;
+        }
 
         if let Some(seconds) = self.reply_seconds {
             within("reply_seconds", seconds, 30..=3_600)?;
@@ -103,6 +112,13 @@ impl Config {
         within("progress_seconds", self.progress_seconds, 10..=3_600)?;
         within("log_days", self.log_days.into(), 1..=365)?;
         within("log_mebibytes", self.log_mebibytes, 1..=1_024)
+    }
+
+    /// Tokens that one turn may use with a model of WINDOW tokens. Every call sends the turn
+    /// again, so without a setting a request that fills the window still leaves room for another.
+    pub fn budget(&self, window: Option<u64>) -> u64 {
+        self.turn_tokens
+            .unwrap_or_else(|| window.unwrap_or(0).saturating_mul(2).max(USUAL_TURN_TOKENS))
     }
 
     /// The time of a turn or a part of it, which is USUAL long. Where one request to the model may
@@ -272,6 +288,20 @@ mod tests {
         }
 
         assert!(toml::from_str::<Config>("step = 9").is_err());
+    }
+
+    #[test]
+    fn a_turn_follows_the_window_of_its_model_unless_a_setting_decides() {
+        let usual = Config::default();
+
+        assert_eq!(usual.budget(None), 128_000);
+        assert_eq!(usual.budget(Some(32_768)), 128_000);
+        assert_eq!(usual.budget(Some(200_000)), 400_000);
+        assert_eq!(usual.budget(Some(u64::MAX)), u64::MAX);
+
+        let set = Config { turn_tokens: Some(64_000), ..Config::default() };
+
+        assert_eq!(set.budget(Some(200_000)), 64_000);
     }
 
     #[test]
