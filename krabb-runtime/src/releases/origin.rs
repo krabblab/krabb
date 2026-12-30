@@ -10,13 +10,14 @@ use crate::upgrade::ISSUES;
 const UNVERIFIED: &str = "KRABB_UNVERIFIED";
 
 /// The releases from before there were proofs, with the checksum of the list of their files.
-const FIRST: [(&str, &str); 6] = [
+const FIRST: [(&str, &str); 7] = [
     ("0.1.0", "65b06fd566b5e69adf0c1e47fdb8f9a97be39458ad33854e79ae9314a59847ec"),
     ("0.1.1", "7638ca1b1fb5d9bbfeaa0b30dcfeacf4cf84fcca5ef9b7477cc7efcf3efc136b"),
     ("0.1.2", "ee62ebb9cc8f09ac5173e5b185953d34beb1b5650c6df6fbc88b56a38d18e327"),
     ("0.1.3", "ddb1f5350e9bca579d6c5efdd1db226313d653f788ac10f38bb6e3c8e27698d2"),
     ("0.1.4", "8f3f0fd092edeee4863e12a2a422793677bdf468a1fb1aa7e898b7afa63d6e29"),
     ("0.1.5", "545e44d65403d8c28545f2529c4bebee8386a91034d7db0e7c0aba9dcaf9b3bf"),
+    ("0.1.6", "65d9667edea3cbc01484bef4b3de2909ef777a67ca666ca7ef051b83700f73d5"),
 ];
 
 /// Checks FILES of release VERSION at BASE, each with its checksum from the list SUMS.
