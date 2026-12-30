@@ -34,6 +34,7 @@ Semantic Versioning.
 - Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
 - `krabb import` keeps client tokens and saved approvals, shows what it would add, change, and remove before it asks, and restarts a running Krabb. A channel, client, or role the Krabbfile no longer names goes together with its approvals and token, and so does an approval whose access or tools change, so Krabb asks again. An import that fails puts everything back, one that is cut off is named until you import again or undo it with `krabb doctor --fix`, and importing the same Krabbfile again changes nothing.
 - Background tasks save where they stand and go on by themselves when a step reaches a limit, instead of stopping halfway. A task stops only when two steps in a row bring nothing new, or when five in a row save nothing, and says what it tried.
+- Background tasks use fewer tokens: a step shortens large results of its earlier tools before it sends them again, and the model can still read the full ones. It also knows how much of its step is left.
 - Without `limits.turn_tokens`, a reply may use twice the context of its model, and at least 128,000 tokens. A finished answer is no longer thrown away for going over.
 - A stop at a limit names the limit, its value, and the setting that moves it.
 - The time you take to approve an action no longer counts against it.

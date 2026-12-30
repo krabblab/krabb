@@ -28,7 +28,9 @@ for line in sys.stdin:
             {'name':'file_write','description':'Write.','schema':{
                 'type':'object','properties':{'path':text,'text':text}}}]}
     elif method == 'file_read':
-        result = {'text':'content-of-' + pathlib.Path(params['path']).name}
+        name = pathlib.Path(params['path']).name
+        body = 'word ' * 4000 if name.startswith('large') else ''
+        result = {'text':'content-of-' + name.removeprefix('large-') + body + '; end of ' + name}
     elif method == 'file_write':
         with (root / 'writes').open('a') as output:
             output.write(pathlib.Path(params['path']).name + '\n')
@@ -81,6 +83,12 @@ for line in sys.stdin:
                 {'state':'continue','summary':'Pages read. ' + learned})], ''
         elif mode == 'wander':
             events, text = [tool('file_read', {'path':f'{len(seen)}.txt'})], ''
+        elif (mode == 'large' and done == pages and 'with result `' in seen
+              and 'from the earlier result' not in seen):
+            first = seen.split('with result `')[1].split('`')[0]
+            events, text = [tool('task_read', {'result':first,'offset':20000})], ''
+        elif mode == 'large' and done < pages:
+            events, text = [tool('file_read', {'path':f'large-{done + 1}.txt'})], ''
         elif mode == 'repeat':
             events, text = [tool('file_read', {'path':'1.txt'})], ''
         elif done == pages:
@@ -379,4 +387,49 @@ async fn a_task_that_never_saves_stops_even_when_it_finds_something_new_each_tim
 
     assert_eq!(book.steps(), u64::from(state::UNSAVED_LIMIT));
     assert!(text.contains("5 steps in a row ended without a checkpoint"), "{text}");
+}
+
+#[tokio::test]
+async fn a_step_sends_large_results_once_and_can_read_them_again() {
+    let reading = Reading { mode: "large", window: 400_000, ..Reading::default() };
+    let book = Book::new(reading, rounds(10)).await;
+
+    assert_eq!(book.run(TaskStatus::Completed).await, "The whole book is read.");
+    assert_eq!((book.steps(), book.endings()), (1, 0));
+
+    let requests = book.requests();
+    let seen = |index: usize| requests[index]["seen"].as_str().unwrap();
+
+    // The end of the first page goes out until two newer ones are there and it is worth it, and
+    // comes back when the model asks for it.
+
+    assert!(seen(0).contains("tokens, input and output of all its calls together"));
+    assert!(seen(1).contains("; end of large-1.txt"));
+    assert!(!seen(PAGES).contains("; end of large-1.txt"));
+    assert!(seen(PAGES).contains(&format!("; end of large-{PAGES}.txt")));
+    assert!(seen(PAGES + 1).contains("; end of large-1.txt"));
+    assert!(seen(PAGES + 1).contains("Half of this step is used"));
+}
+
+/// Prints what tasks of several lengths send in all, for a comparison before and after a change
+/// to `tasks/results.rs`. It is no check of its own.
+#[tokio::test]
+#[ignore = "measures and checks nothing"]
+async fn measure_what_long_tasks_send() {
+    for pages in [6, 12, 15] {
+        let reading = Reading { mode: "large", window: 400_000, pages, ..Reading::default() };
+        let book = Book::new(reading, rounds(32)).await;
+
+        book.run(TaskStatus::Completed).await;
+
+        let requests = book.requests();
+        let sent = requests.iter().map(|request| request["seen"].as_str().unwrap().len());
+
+        eprintln!(
+            "measured {pages} pages: {} characters, {} calls, {} steps",
+            sent.sum::<usize>(),
+            requests.len(),
+            book.steps(),
+        );
+    }
 }
