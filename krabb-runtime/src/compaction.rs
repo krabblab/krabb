@@ -269,13 +269,13 @@ impl Context {
             }
         }
 
-        self.prepared = Some(ContextUsage {
-            used: context::estimate(&input.messages, &input.tools),
-            limit: window.tokens,
-        });
-
         timing::restrict(&mut input, deadline)?;
+
+        let used = context::estimate(&input.messages, &input.tools);
+
         *params = serde_json::to_value(input)?;
+        // Last, so that a request that could not be prepared leaves nothing for the next one.
+        self.prepared = Some(ContextUsage { used, limit: window.tokens });
         Ok(())
     }
 

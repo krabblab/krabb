@@ -35,7 +35,7 @@ Semantic Versioning.
 - `krabb import` keeps client tokens and saved approvals, shows what it would add, change, and remove before it asks, and restarts a running Krabb. A channel, client, or role the Krabbfile no longer names goes together with its approvals and token, and so does an approval whose access or tools change, so Krabb asks again. An import that fails puts everything back, one that is cut off is named until you import again or undo it with `krabb doctor --fix`, and importing the same Krabbfile again changes nothing.
 - Background tasks save where they stand and go on by themselves when a step reaches a limit, instead of stopping halfway. A task stops only when two steps in a row bring nothing new, or when five in a row save nothing, and says what it tried.
 - Without `limits.turn_tokens`, a reply may use twice the context of its model, and at least 128,000 tokens. A finished answer is no longer thrown away for going over.
-- OpenAI and Codex models use their whole context where web search is off, instead of 128,000 tokens. Where it is on, OpenAI accepts no more than that. A longer context costs more, and `KRABB_OPENAI_CONTEXT_LENGTH` or `KRABB_CODEX_CONTEXT_LENGTH` limits it.
+- OpenAI models use their whole context where web search is off, and Codex models 272,000 tokens, instead of 128,000. Where it is on, OpenAI accepts no more than that. A longer context costs more, and `KRABB_OPENAI_CONTEXT_LENGTH` or `KRABB_CODEX_CONTEXT_LENGTH` limits it.
 - `/status` shows how much of the context is in use with every provider, not only with a Codex sign-in.
 - A stop at a limit names the limit, its value, and the setting that moves it.
 - The time you take to approve an action no longer counts against it.

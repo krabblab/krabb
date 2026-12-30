@@ -67,12 +67,9 @@ async fn generate_with_session(
     if method == "model.info" {
         let model = model::resolve(params["model"].as_str().unwrap_or("default"));
 
-        let profile = krabb_openai::profile(
-            &model,
-            &std::env::var("KRABB_CODEX_CONTEXT_LENGTH").unwrap_or_default(),
-        )?;
+        let configured = std::env::var("KRABB_CODEX_CONTEXT_LENGTH").unwrap_or_default();
 
-        return Ok(Some(Response::ok(id, serde_json::to_value(profile)?)));
+        return Ok(Some(Response::ok(id, serde_json::to_value(profile(&model, &configured)?)?)));
     }
 
     if method != "generate" {
@@ -84,8 +81,40 @@ async fn generate_with_session(
     codex_session.lock().await.generate(id, input, emitter).await
 }
 
+/// The context that Codex gives its models by default, which is less than the API accepts. See
+/// `models-manager/models.json` in https://github.com/openai/codex.
+const CONTEXT_TOKENS: u64 = 272_000;
+
+/// The context of MODEL, at most the one of Codex unless somebody CONFIGURED a length.
+fn profile(model: &str, configured: &str) -> krabb_core::Result<krabb_core::context::Profile> {
+    let known = krabb_openai::profile(model, configured)?;
+    let is_longer = |window: krabb_core::context::Window| window.tokens > CONTEXT_TOKENS;
+
+    if matches!(configured.trim(), "" | "auto")
+        && (known.window.is_some_and(is_longer) || known.without_search.is_some_and(is_longer))
+    {
+        return krabb_openai::profile(model, &CONTEXT_TOKENS.to_string());
+    }
+
+    Ok(known)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_context_is_the_one_that_codex_accepts() {
+        let tokens = |model, configured| {
+            let profile = super::profile(model, configured).unwrap();
+
+            (profile.window.unwrap().tokens, profile.without_search.map(|window| window.tokens))
+        };
+
+        assert_eq!(tokens("gpt-6-luna", "auto"), (128_000, Some(272_000)));
+        assert_eq!(tokens("gpt-5.4-mini", ""), (128_000, Some(272_000)));
+        assert_eq!(tokens("gpt-6-luna", "500000"), (128_000, Some(500_000)));
+        assert_eq!(tokens("gpt-6-luna", "64000"), (64_000, None));
+    }
+
     use super::generate_with_session;
 
     use krabb_core::{plugin::Emitter, types::Request};
