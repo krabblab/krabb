@@ -339,6 +339,31 @@ async fn native_compaction_failure_falls_back_without_executing_tools() {
 }
 
 #[tokio::test]
+async fn a_note_of_the_host_never_puts_the_request_into_a_summary() {
+    let mut process = provider(false, "normal").await;
+    let mut input = input();
+    let request = input.messages.last().unwrap().clone();
+
+    let mut note = text("session", Role::User, "Half of this step is used.".into());
+
+    note.id = "note".into();
+    note.sender = Some(context::HOST.into());
+    input.messages.push(text("session", Role::Assistant, "Reading.".into()));
+    input.messages.push(note);
+
+    generate(&mut process, &input).await.unwrap();
+
+    let calls = calls(&mut process).await;
+    let last = calls.iter().rev().find(|call| call["method"] == "generate").unwrap();
+    let sent: ModelRequest = serde_json::from_value(last["params"].clone()).unwrap();
+
+    assert!(sent.messages.contains(&request));
+    assert!(sent.messages.iter().any(|message| message.sender.as_deref() == Some("compaction")));
+
+    process.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn unknown_budgets_send_only_recent_history() {
     let mut process = provider(false, "unknown").await;
     let mut input = input();

@@ -65,6 +65,26 @@ fn truncation_keeps_instructions_and_the_entire_current_turn() {
 }
 
 #[test]
+fn a_note_of_the_host_is_no_request_of_its_own() {
+    let note = Message { sender: Some(HOST.into()), ..message(Role::User, "note") };
+
+    let mut messages = vec![
+        message(Role::User, "request"),
+        message(Role::Assistant, "call"),
+        message(Role::Tool, "result"),
+        note.clone(),
+    ];
+
+    assert_eq!(request(&messages), Some(0));
+    assert!(!truncate(&mut messages), "the request and its results stay");
+
+    // Alone it is the only thing that a model could answer.
+
+    assert_eq!(request(&[message(Role::System, "policy"), note]), Some(1));
+    assert_eq!(request(&[]), None);
+}
+
+#[test]
 fn summaries_and_orphaned_old_prefixes_can_be_trimmed_without_touching_the_request() {
     let mut messages = vec![message(Role::Assistant, "summary"), message(Role::User, "latest")];
 

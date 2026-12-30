@@ -150,6 +150,7 @@ fn unsaved<'a>(task: &Task, messages: &'a [Message]) -> (&'a [Message], bool) {
     }
 }
 
+/// The calls in MESSAGES and what became of them. Reading an earlier result again is no work.
 fn actions(messages: &[Message]) -> Vec<Action> {
     let mut actions = Vec::<Action>::new();
 
@@ -165,6 +166,7 @@ fn actions(messages: &[Message]) -> Vec<Action> {
                 for content in &message.content {
                     if let Content::ToolCall { name, args, .. } = content
                         && name != CHECKPOINT
+                        && !(name == input::NAME && args.get("result").is_some())
                     {
                         actions.push(Action {
                             name: name.clone(),
@@ -511,6 +513,29 @@ mod tests {
         assert!(!progressed(&task, &steps(&read("The tool did not run: No calls are left."))));
         assert!(!progressed(&task, &steps(&[super::tests::draft("Still thinking.")])));
         assert!(!progressed(&task, &steps(&[call("file_read", "b.txt")])));
+    }
+
+    #[test]
+    fn reading_an_earlier_result_again_is_no_progress() {
+        let again = |args: Value| {
+            let content = Content::ToolCall {
+                name: input::NAME.into(),
+                args,
+                id: None,
+                thought_signature: None,
+            };
+
+            let messages = [
+                step(1),
+                message("again", Role::Assistant, None, content),
+                result(input::NAME, "a part"),
+            ];
+
+            progressed(&task(1, Some(0)), &messages)
+        };
+
+        assert!(!again(serde_json::json!({"result":"tool-1003","offset":0})));
+        assert!(again(serde_json::json!({"offset":0})), "the request itself is news");
     }
 
     #[test]
