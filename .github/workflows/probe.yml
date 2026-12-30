@@ -7,7 +7,11 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -17,13 +21,28 @@ jobs:
       - run: |
           cargo build --locked -p krabb-plugin-computer
           export KRABB_COMPUTER_PLUGIN="$PWD/target/debug/krabb-plugin-computer.exe"
-          for load in 0 6; do
-            for i in $(seq $load); do timeout 900 python -c "while True: pass" & done
-            for t in old new; do
+          mkdir shots
+          order="old new"; [ $(( ${{ matrix.machine }} % 2 )) = 0 ] && order="new old"
+          for load in 0 2; do
+            pids=""
+            for i in $(seq $load); do python -c "import time; e=time.time()+1500
+          while time.time()<e: pass" & pids="$pids $!"; done
+            for t in $order; do
               ok=0; bad=0
-              for i in $(seq 20); do
-                if timeout 60 python krabb-plugins/computer/tests/$t.py > out.txt 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); tail -n 1 out.txt; fi
+              for i in $(seq 12); do
+                if SHOT="shots/$load-$t-$i.png" timeout 90 python krabb-plugins/computer/tests/$t.py > out.txt 2>&1; then
+                  ok=$((ok+1)); grep READY out.txt | sed "s/^/$load $t /"
+                else
+                  bad=$((bad+1)); grep -E 'READY|DIAG|Error' out.txt | sed "s/^/$load $t FAIL /"
+                fi
               done
-              echo "RESULT load=$load $t passed=$ok failed=$bad"
+              echo "RESULT machine=${{ matrix.machine }} load=$load $t passed=$ok failed=$bad python=$(tasklist | grep -ci python)"
             done
+            [ -n "$pids" ] && kill $pids || true
           done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shots-${{ matrix.machine }}
+          path: shots
+          if-no-files-found: ignore

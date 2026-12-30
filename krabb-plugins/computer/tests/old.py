@@ -120,6 +120,10 @@ def wait_for_title(title):
 
         time.sleep(0.1)
 
+    shot = call("computer_screenshot", {"session_id": session_id})["content"][1]["uri"]
+    data = base64.b64decode(shot.split(",", 1)[1])
+    print("DIAG", title, "windows", windows, "screenshot bytes", len(data), file=sys.stderr)
+    open(os.environ.get("SHOT", "shot.png"), "wb").write(data)
     raise AssertionError(f"The isolated application did not reach window title {title!r}.")
 
 
@@ -136,7 +140,9 @@ try:
     else:
         assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
 
+    started = time.monotonic()
     wait_for_title("ready")
+    print("READY", round(time.monotonic() - started, 2))
 
     screenshot = call("computer_screenshot", {"session_id": session_id})
     image_uri = screenshot["content"][1]["uri"]
