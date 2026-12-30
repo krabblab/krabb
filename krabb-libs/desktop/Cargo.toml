@@ -35,6 +35,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 
 [target.'cfg(windows)'.dependencies]
+krabb-process.workspace = true
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

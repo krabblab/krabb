@@ -20,7 +20,7 @@ use windows_sys::Win32::{
         },
         Threading::{
             AttachThreadInput, CreateProcessW, GetCurrentThreadId, PROCESS_INFORMATION,
-            STARTUPINFOW,
+            STARTUPINFOW, TerminateProcess,
         },
     },
     UI::Input::KeyboardAndMouse::{
@@ -35,6 +35,8 @@ use windows_sys::Win32::{
         WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     },
 };
+
+use krabb_process::{CREATE_SUSPENDED, TerminalJob};
 
 use crate::{Button, Frame, Window};
 
@@ -72,12 +74,16 @@ pub struct Desktop {
     handle: usize,
     jobs: Option<Sender<Job>>,
     worker: Option<JoinHandle<()>>,
+    /// Holds each program started here and everything it starts. Windows ends them all when this
+    /// process goes away, in whatever way, because nobody could see or close them any more.
+    programs: TerminalJob,
 }
 
 impl Desktop {
     /// Makes the hidden desktop NAME, which only this account may open.
     pub fn create(name: &str) -> io::Result<Self> {
         let wide = wide(OsStr::new(name));
+        let programs = TerminalJob::new()?;
 
         // SAFETY: WIDE is terminated; the other arguments are optional and left null.
         let handle = unsafe {
@@ -110,8 +116,13 @@ impl Desktop {
                 }
             })?;
 
-        let desktop =
-            Self { name: name.to_owned(), handle, jobs: Some(jobs), worker: Some(worker) };
+        let desktop = Self {
+            name: name.to_owned(),
+            handle,
+            jobs: Some(jobs),
+            worker: Some(worker),
+            programs,
+        };
 
         started.recv().map_err(|_| io::Error::other("the desktop thread ended"))??;
 
@@ -139,7 +150,8 @@ impl Desktop {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                0,
+                // It may start others at once, so it joins the job before its first step.
+                CREATE_SUSPENDED,
                 std::ptr::null(),
                 std::ptr::null(),
                 &startup,
@@ -151,11 +163,20 @@ impl Desktop {
             return Err(io::Error::last_os_error());
         }
 
-        // SAFETY: both handles came from CreateProcessW and are closed once.
+        let started = self.programs.assign_and_resume(process.dwProcessId);
+
+        // SAFETY: both handles came from CreateProcessW and are closed once, and a program that
+        // could not be held is ended before that.
         unsafe {
+            if started.is_err() {
+                TerminateProcess(process.hProcess, 1);
+            }
+
             CloseHandle(process.hThread);
             CloseHandle(process.hProcess);
         }
+
+        started?;
 
         Ok(process.dwProcessId)
     }
@@ -347,6 +368,9 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        // The programs go first, because a desktop stays for as long as one of them is on it.
+        self.programs.terminate();
+
         drop(self.jobs.take());
 
         if let Some(worker) = self.worker.take() {

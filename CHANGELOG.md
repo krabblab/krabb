@@ -50,6 +50,7 @@ Semantic Versioning.
 
 ### Fixed
 
+- Closing an isolated desktop on Windows ends the programs on it, also when the computer plugin crashes.
 - Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
