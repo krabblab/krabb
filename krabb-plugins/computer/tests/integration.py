@@ -8,6 +8,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -17,10 +18,21 @@ plugin = os.environ.get("KRABB_COMPUTER_PLUGIN")
 if not plugin:
     raise SystemExit("Set KRABB_COMPUTER_PLUGIN to the built plugin executable.")
 
+# The application writes down its own process and one that it starts, so the test can see both end.
+started = tempfile.NamedTemporaryFile(prefix="krabb-computer-", suffix=".txt", delete=False)
+
+started.close()
+
 # Tk invokes a button only once the real cursor is over it, which a hidden desktop never
 # moves, so the window reacts to the press itself; posted characters bring no key release.
 application = """
+import os, subprocess, sys
 import tkinter as tk
+
+helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+
+with open(PLACE, "a") as file:
+    file.write(f"{os.getpid()} {helper.pid}\\n")
 
 root = tk.Tk()
 root.title("ready")
@@ -35,7 +47,7 @@ entry = tk.Entry(root)
 entry.place(x=20, y=100, width=400, height=40)
 entry.bind("<KeyPress>", lambda _event: root.title("typed"))
 root.mainloop()
-"""
+""".replace("PLACE", repr(started.name))
 
 display = f":{100 + os.getpid() % 30000}"
 
@@ -123,6 +135,52 @@ def wait_for_title(title):
     raise AssertionError(f"The isolated application did not reach window title {title!r}.")
 
 
+def is_running(pid):
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+
+        synchronize = 0x00100000
+        timed_out = 0x102
+        handle = kernel.OpenProcess(synchronize, False, pid)
+
+        if not handle:
+            return False
+
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == timed_out
+        finally:
+            kernel.CloseHandle(handle)
+
+    # A process that ended but was not collected yet has no command line.
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as file:
+            return bool(file.read())
+    except OSError:
+        return False
+
+
+def expect_nothing_left():
+    with open(started.name) as file:
+        pids = [int(pid) for pid in file.read().split()]
+
+    assert pids, "The isolated application did not write down its processes."
+
+    deadline = time.monotonic() + 10
+
+    while any(is_running(pid) for pid in pids):
+        left = [pid for pid in pids if is_running(pid)]
+
+        assert time.monotonic() < deadline, f"The closed desktop left processes behind: {left}"
+
+        time.sleep(0.1)
+
+
 try:
     call("hello", host=False)
 
@@ -158,6 +216,20 @@ try:
 
     session_id = None
 
+    expect_nothing_left()
+
+    # Windows ends them for a plugin that crashed, too.
+    if sys.platform == "win32":
+        session_id = call("computer_open")["session_id"]
+
+        wait_for_title("ready")
+
+        session_id = None
+
+        process.kill()
+        process.wait(timeout=5)
+        expect_nothing_left()
+
     print("Isolated desktop computer integration passed.")
 finally:
     if session_id:
@@ -173,3 +245,5 @@ finally:
         except Exception:
             process.terminate()
             process.wait(timeout=5)
+
+    os.unlink(started.name)
