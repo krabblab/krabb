@@ -36,7 +36,7 @@ struct Action {
     changes: bool,
     result: Option<String>,
     worked: bool,
-    /// What the host says about it before the result, which may be cut.
+    /// What the host says about it. It stands before anything that the model or a tool wrote.
     outcome: &'static str,
 }
 
@@ -55,7 +55,7 @@ impl Action {
 
         let args = clip(approval::facts::visible(&self.args), args);
 
-        format!("- {} {args}: {}{result}", shown(&self.name), self.outcome)
+        format!("- {}{} {args}: {result}", shown(&self.name), self.outcome)
     }
 }
 
@@ -76,27 +76,16 @@ fn quoted(text: &str, limit: usize) -> String {
     }
 }
 
-/// What became of the action that the approval message TEXT is about: whether the message names
-/// the tool NAME right where the host writes it, and never because its output mentions it.
-fn decides(text: &str, name: &str) -> bool {
-    [APPROVED, REFUSED, BLOCKED, INTERRUPTED]
-        .iter()
-        .find_map(|begin| text.strip_prefix(begin))
-        .and_then(|rest| rest.strip_prefix(name))
-        .is_some_and(|rest| rest.starts_with([' ', '.']))
-}
-
-/// What an approval message says first, for a line that has no room for all of it.
-fn decision(text: &str) -> &'static str {
+/// What the approval message TEXT decided, and the rest of it, which begins with the tool's name.
+fn decision(text: &str) -> Option<(&'static str, &str)> {
     [
-        (APPROVED, "approved by the user, and has run once: "),
-        (REFUSED, "denied by the user, and did not run: "),
-        (BLOCKED, "blocked by the approval policy, and did not run: "),
-        (INTERRUPTED, "interrupted, so check whether it took effect: "),
+        (APPROVED, " (approved by the user, and has run once)"),
+        (REFUSED, " (denied by the user, and did not run)"),
+        (BLOCKED, " (blocked by the approval policy, and did not run)"),
+        (INTERRUPTED, " (interrupted, so check whether it took effect)"),
     ]
-    .iter()
-    .find_map(|(begin, outcome)| text.starts_with(begin).then_some(*outcome))
-    .unwrap_or_default()
+    .into_iter()
+    .find_map(|(begin, outcome)| Some((outcome, text.strip_prefix(begin)?)))
 }
 
 /// A tool name as the model wrote it, safe to show.
@@ -127,16 +116,12 @@ fn since<'a>(messages: &'a [Message], id: &str, first: u64) -> (&'a [Message], b
     // A reply that went on in the background has its first work before any step.
     let handed = messages[..start].iter().any(|message| handoff(message, id));
 
-    if !known && handed {
-        return (messages, false);
-    }
-
-    let dropped = !known
+    let early = !known
         && messages[..start]
             .iter()
             .any(|message| matches!(message.role, Role::Assistant | Role::Tool));
 
-    (if dropped { messages } else { &messages[start..] }, dropped)
+    (if early { messages } else { &messages[start..] }, early && !handed)
 }
 
 /// The work of TASK after its last checkpoint. A record from before 0.2 does not know which step
@@ -231,12 +216,14 @@ fn actions(messages: &[Message]) -> Vec<Action> {
             (Role::User, Some("approval")) => {
                 let text = input::text(message);
                 let worked = text.starts_with(APPROVED);
-                let outcome = decision(&text);
+                let (outcome, about) = decision(&text).unwrap_or(("", ""));
 
-                let asked = actions
-                    .iter_mut()
-                    .rev()
-                    .find(|action| action.result.is_none() && decides(&text, &action.name));
+                let asked = actions.iter_mut().rev().find(|action| {
+                    action.result.is_none()
+                        && about
+                            .strip_prefix(&action.name)
+                            .is_some_and(|rest| rest.starts_with([' ', '.']))
+                });
 
                 match asked {
                     Some(action) => {
@@ -390,13 +377,14 @@ pub(super) fn stopped(task: &Task, messages: &[Message], limit: Limit) -> String
     };
 
     let cause = if task.unsaved.saturating_add(1) >= UNSAVED_LIMIT {
-        format!("{UNSAVED_LIMIT} steps in a row did not save where it stands")
+        format!("{UNSAVED_LIMIT} steps in a row ended without a checkpoint")
     } else {
         format!("{STALL_LIMIT} steps in a row brought nothing new")
     };
 
     format!(
-        "I stopped this task, because {cause}. The last one ended at its limit of {limit}.{tried} What it found is kept. Tell me what to do \
+        "I stopped this task, because {cause}. The last one \
+         ended at its limit of {limit}.{tried} What it found is kept. Tell me what to do \
          differently, or resume it to try again."
     )
 }
