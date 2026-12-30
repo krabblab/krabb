@@ -601,14 +601,21 @@ pub(crate) fn verify_plugin_binary(
 }
 
 pub(crate) fn cli_styles() -> clap::builder::Styles {
-    use clap::builder::styling::{RgbColor, Style};
+    use clap::builder::styling::{Ansi256Color, RgbColor, Style};
 
     if !cli_colors_enabled() {
         return clap::builder::Styles::plain();
     }
 
-    let (red, green, blue) = crate::style::CORAL;
-    let accent = Style::new().fg_color(Some(RgbColor(red, green, blue).into())).bold();
+    let (red, green, blue) = krabb_text::shade::CORAL;
+
+    let color = if krabb_text::shade::knows_every_color() {
+        RgbColor(red, green, blue).into()
+    } else {
+        Ansi256Color(krabb_text::shade::NEAREST).into()
+    };
+
+    let accent = Style::new().fg_color(Some(color)).bold();
 
     clap::builder::Styles::styled().header(accent).usage(accent).literal(Style::new().bold())
 }
@@ -646,11 +653,11 @@ pub(crate) fn style_cli_help(help: &str) -> String {
                 | "Plugin Commands:"
         ) {
             column = None;
-            output.push_str(crate::style::accent_code());
+            output.push_str(&crate::style::accent_code());
             output.push_str(content);
             output.push_str("\x1b[0m");
         } else if let Some(usage) = content.strip_prefix("Usage: ") {
-            output.push_str(crate::style::accent_code());
+            output.push_str(&crate::style::accent_code());
             output.push_str("Usage:\x1b[0m \x1b[1m");
             output.push_str(usage);
             output.push_str("\x1b[0m");

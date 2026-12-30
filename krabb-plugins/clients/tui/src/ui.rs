@@ -19,6 +19,7 @@ mod rich;
 mod screen;
 mod selection;
 mod session;
+mod shades;
 mod statusline;
 mod tabs;
 mod transcript;
@@ -745,7 +746,7 @@ where
         if redraw {
             execute!(terminal.backend_mut(), terminal::BeginSynchronizedUpdate)?;
 
-            let drawn = terminal.draw(|frame| draw(frame, &mut app)).map(|_| ());
+            let drawn = terminal.draw(|frame| paint(frame, &mut app)).map(|_| ());
 
             execute!(terminal.backend_mut(), terminal::EndSynchronizedUpdate)?;
             drawn?;
@@ -963,7 +964,7 @@ where
 
     if !live.engine_finished {
         app.exiting = true;
-        terminal.draw(|frame| draw(frame, &mut app))?;
+        terminal.draw(|frame| paint(frame, &mut app))?;
         let _ = live.command_tx.write_all(b"/quit\n").await;
 
         if timeout(Duration::from_secs(2), &mut live.engine).await.is_err() {

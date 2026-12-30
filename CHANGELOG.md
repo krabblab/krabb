@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Titles, marks, and the TUI have their orange in terminals that know only 256 colors, too, such as the Terminal of macOS before version 26.
+
 ## [0.1.5] - 2026-12-28
 
 ### Security

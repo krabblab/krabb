@@ -367,7 +367,7 @@ fn a_step_title_shows_its_place_only_in_a_run_of_several_steps() {
 
     assert_eq!(
         heading("Home", (2, 6), true),
-        "\x1b[1;38;2;255;111;44m▌ Home\x1b[0m \x1b[2m(2/6)\x1b[0m"
+        format!("{}▌ Home\x1b[0m \x1b[2m(2/6)\x1b[0m", crate::style::accent_code())
     );
 }
 

@@ -5,6 +5,7 @@ pub mod commit;
 pub mod listing;
 pub mod prompt;
 pub mod reply;
+pub mod shade;
 pub mod tree;
 
 pub use citation::citation;

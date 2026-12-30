@@ -166,6 +166,10 @@ Docs pages share the coral brand card instead, after the GitHub social preview.
   code.
 - CLI help and guided commands use bold Coral for headers, usage, and prompts, from
   `krabb-runtime/src/style.rs`.
+- A terminal gets exact Coral only when `COLORTERM` says that it knows all colors, or on
+  Windows. Every other one gets the nearest of the 256 standard colors, number 202
+  (`#FF5F00`), because an older terminal may misread the exact one. The TUI does the same
+  for each of its colors.
 - Coral looks right on dark and light terminals alike, so nothing detects the theme.
   Body text, including code, keeps the terminal's own foreground, which is light on dark
   themes and dark on light ones. Never set text to white, black, or a light gray.
