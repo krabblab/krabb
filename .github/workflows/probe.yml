@@ -1,0 +1,29 @@
+name: Probe
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+      - run: |
+          cargo build --locked -p krabb-plugin-computer
+          export KRABB_COMPUTER_PLUGIN="$PWD/target/debug/krabb-plugin-computer.exe"
+          for load in 0 6; do
+            for i in $(seq $load); do timeout 900 python -c "while True: pass" & done
+            for t in old new; do
+              ok=0; bad=0
+              for i in $(seq 20); do
+                if timeout 60 python krabb-plugins/computer/tests/$t.py > out.txt 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); tail -n 1 out.txt; fi
+              done
+              echo "RESULT load=$load $t passed=$ok failed=$bad"
+            done
+          done
