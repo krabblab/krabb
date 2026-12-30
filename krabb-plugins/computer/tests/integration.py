@@ -19,6 +19,7 @@ if not plugin:
     raise SystemExit("Set KRABB_COMPUTER_PLUGIN to the built plugin executable.")
 
 # The application writes down its own process and one that it starts, so the test can see both end.
+# Both also end by themselves after two minutes, so a failed test leaves nothing on the machine.
 started = tempfile.NamedTemporaryFile(prefix="krabb-computer-", suffix=".txt", delete=False)
 
 started.close()
@@ -29,7 +30,7 @@ application = """
 import os, subprocess, sys
 import tkinter as tk
 
-helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
 
 with open(PLACE, "a") as file:
     file.write(f"{os.getpid()} {helper.pid}\\n")
@@ -46,6 +47,7 @@ button.bind("<ButtonPress-1>", lambda _event: root.title("clicked"))
 entry = tk.Entry(root)
 entry.place(x=20, y=100, width=400, height=40)
 entry.bind("<KeyPress>", lambda _event: root.title("typed"))
+root.after(120_000, root.destroy)
 root.mainloop()
 """.replace("PLACE", repr(started.name))
 
@@ -232,18 +234,19 @@ try:
 
     print("Isolated desktop computer integration passed.")
 finally:
-    if session_id:
-        try:
-            call("computer_close", {"session_id": session_id})
-        except Exception:
-            pass
+    try:
+        if session_id:
+            try:
+                call("computer_close", {"session_id": session_id})
+            except Exception:
+                pass
 
-    if process.poll() is None:
-        try:
-            call("shutdown", host=False)
-            process.wait(timeout=5)
-        except Exception:
-            process.terminate()
-            process.wait(timeout=5)
-
-    os.unlink(started.name)
+        if process.poll() is None:
+            try:
+                call("shutdown", host=False)
+                process.wait(timeout=5)
+            except Exception:
+                process.terminate()
+                process.wait(timeout=5)
+    finally:
+        os.unlink(started.name)

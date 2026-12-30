@@ -74,7 +74,7 @@ pub struct Desktop {
     handle: usize,
     jobs: Option<Sender<Job>>,
     worker: Option<JoinHandle<()>>,
-    /// Holds each program started here and everything it starts. Windows ends them all when this
+    /// Holds each program started here and its children. Windows ends them all when this
     /// process goes away, in whatever way, because nobody could see or close them any more.
     programs: TerminalJob,
 }
