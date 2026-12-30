@@ -603,20 +603,23 @@ pub(crate) async fn answer_with_registry(
     if let (Some(run), Some(approval)) = (registry.run.clone(), decided) {
         let text = if approval.decision != Some(true) {
             format!(
-                "The user denied {}. It did not run and no changes were made. Continue without it.",
+                "{}{}. It did not run and no changes were made. Continue without it.",
+                tasks::work::REFUSED,
                 approval.tool
             )
         } else if approval_mode == ApprovalMode::Off {
             format!(
-                "Approval policy now blocks {}. It did not run and no changes were made.",
+                "{}{}. It did not run and no changes were made.",
+                tasks::work::BLOCKED,
                 approval.tool
             )
         } else if approval.started {
             format!(
                 concat!(
-                    "The approved {} was interrupted, so its outcome is unknown. ",
+                    "{}{} was interrupted, so its outcome is unknown. ",
                     "Do not run it again; check whether it took effect before continuing."
                 ),
+                tasks::work::INTERRUPTED,
                 approved(&approval.tool, &approval.args)
             )
         } else {

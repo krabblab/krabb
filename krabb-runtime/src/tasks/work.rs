@@ -4,7 +4,7 @@ use super::*;
 
 /// The most that a note about earlier work may take. It stays below a checkpoint's own limit.
 const NOTE_LIMIT: usize = 28 * 1024;
-const DRAFT_LIMIT: usize = 6 * 1024;
+const DRAFT_LIMIT: usize = 5 * 1024;
 const NAME_LIMIT: usize = 64;
 const NAMES_LIMIT: usize = 6;
 
@@ -17,8 +17,16 @@ const DETAIL: (usize, usize) = (600, 4 * 1024);
 pub(crate) const FAILED: &str = "The tool failed: ";
 pub(crate) const SKIPPED: &str = "The tool did not run: ";
 pub(crate) const DENIED: &str = "The request was denied. No changes were made.";
-/// How the message begins that records an approved action which has run.
+
+pub(crate) const DENIED_BEFORE: &str =
+    "The matching operation was denied under the shared approval policy.";
+
+/// How the message begins that records what became of an action after its approval. The name of
+/// the tool follows.
 pub(crate) const APPROVED: &str = "The user approved ";
+pub(crate) const REFUSED: &str = "The user denied ";
+pub(crate) const BLOCKED: &str = "Approval policy now blocks ";
+pub(crate) const INTERRUPTED: &str = "The approved ";
 const STARTED: &str = "It was started, and its outcome is reported separately.";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +36,8 @@ struct Action {
     changes: bool,
     result: Option<String>,
     worked: bool,
+    /// What the host says about it before the result, which may be cut.
+    outcome: &'static str,
 }
 
 impl Action {
@@ -38,13 +48,55 @@ impl Action {
 
     /// One line. Its result is a quoted string, so nothing in it can look like the host's words.
     fn render(&self, (args, result): (usize, usize)) -> String {
-        let outcome = self.result.clone().map_or_else(
+        let result = self.result.as_ref().map_or_else(
             || "no result was saved, so check whether it took effect".into(),
-            |text| Value::String(clip(text, result)).to_string(),
+            |text| quoted(text, result),
         );
 
-        format!("- {} {}: {outcome}", shown(&self.name), clip(self.args.clone(), args))
+        let args = clip(approval::facts::visible(&self.args), args);
+
+        format!("- {} {args}: {}{result}", shown(&self.name), self.outcome)
     }
+}
+
+/// TEXT as a quoted string on one line, with at most LIMIT bytes between the quotes. Quoting
+/// makes some characters several times longer, so the text is cut until the result fits.
+fn quoted(text: &str, limit: usize) -> String {
+    let mut room = limit;
+
+    loop {
+        let cut = Value::String(clip(text.to_owned(), room)).to_string();
+        let shown = approval::facts::visible(&cut);
+
+        if room == 0 || shown.len() <= limit + 2 {
+            return shown;
+        }
+
+        room = room * limit / shown.len();
+    }
+}
+
+/// What became of the action that the approval message TEXT is about: whether the message names
+/// the tool NAME right where the host writes it, and never because its output mentions it.
+fn decides(text: &str, name: &str) -> bool {
+    [APPROVED, REFUSED, BLOCKED, INTERRUPTED]
+        .iter()
+        .find_map(|begin| text.strip_prefix(begin))
+        .and_then(|rest| rest.strip_prefix(name))
+        .is_some_and(|rest| rest.starts_with([' ', '.']))
+}
+
+/// What an approval message says first, for a line that has no room for all of it.
+fn decision(text: &str) -> &'static str {
+    [
+        (APPROVED, "approved by the user, and has run once: "),
+        (REFUSED, "denied by the user, and did not run: "),
+        (BLOCKED, "blocked by the approval policy, and did not run: "),
+        (INTERRUPTED, "interrupted, so check whether it took effect: "),
+    ]
+    .iter()
+    .find_map(|(begin, outcome)| text.starts_with(begin).then_some(*outcome))
+    .unwrap_or_default()
 }
 
 /// A tool name as the model wrote it, safe to show.
@@ -57,6 +109,11 @@ fn begins(message: &Message, id: &str) -> Option<u64> {
     message.id.strip_prefix(id)?.strip_prefix("-step-")?.parse().ok()
 }
 
+/// Whether MESSAGE answers the call that turned a reply into the background task ID.
+fn handoff(message: &Message, id: &str) -> bool {
+    message.role == Role::Tool && message.id.strip_prefix(id) == Some("-handoff")
+}
+
 /// The messages of the task ID from its step FIRST on, and whether older ones of them were
 /// already dropped from a full journal.
 fn since<'a>(messages: &'a [Message], id: &str, first: u64) -> (&'a [Message], bool) {
@@ -66,6 +123,13 @@ fn since<'a>(messages: &'a [Message], id: &str, first: u64) -> (&'a [Message], b
         .iter()
         .position(|message| begins(message, id).is_some_and(|step| step >= first))
         .unwrap_or(messages.len());
+
+    // A reply that went on in the background has its first work before any step.
+    let handed = messages[..start].iter().any(|message| handoff(message, id));
+
+    if !known && handed {
+        return (messages, false);
+    }
 
     let dropped = !known
         && messages[..start]
@@ -84,6 +148,10 @@ fn unsaved<'a>(task: &Task, messages: &'a [Message]) -> (&'a [Message], bool) {
     };
 
     let (work, dropped) = since(messages, &task.id, first);
+
+    if task.checkpointed.is_some() {
+        return (work, dropped);
+    }
 
     let receipt = work.iter().rposition(|message| {
         message.role == Role::Tool
@@ -119,22 +187,34 @@ fn actions(messages: &[Message]) -> Vec<Action> {
                             changes: mutating(name, args),
                             result: None,
                             worked: false,
+                            outcome: "",
                         });
                     }
                 }
             }
 
             (Role::Tool, sender) => {
-                if let Some(action) = actions[open..]
-                    .iter_mut()
-                    .find(|action| action.result.is_none() && Some(action.name.as_str()) == sender)
-                {
-                    let text = input::text(message);
+                let asked = actions[open..]
+                    .iter()
+                    .position(|action| {
+                        action.result.is_none() && Some(action.name.as_str()) == sender
+                    })
+                    .map(|position| open + position);
 
-                    let worked = ![FAILED, SKIPPED, DENIED].iter().any(|no| text.starts_with(no));
+                let Some(asked) = asked else { continue };
 
-                    action.settle(text, worked);
+                // Going on in the background is no work of the task itself.
+                if message.id.ends_with("-handoff") {
+                    actions.remove(asked);
+                    continue;
                 }
+
+                let text = input::text(message);
+
+                let worked =
+                    ![FAILED, SKIPPED, DENIED, DENIED_BEFORE].iter().any(|no| text.starts_with(no));
+
+                actions[asked].settle(text, worked);
             }
 
             (Role::User, Some("operation")) => {
@@ -151,14 +231,18 @@ fn actions(messages: &[Message]) -> Vec<Action> {
             (Role::User, Some("approval")) => {
                 let text = input::text(message);
                 let worked = text.starts_with(APPROVED);
+                let outcome = decision(&text);
 
                 let asked = actions
                     .iter_mut()
                     .rev()
-                    .find(|action| action.result.is_none() && text.contains(&action.name));
+                    .find(|action| action.result.is_none() && decides(&text, &action.name));
 
                 match asked {
-                    Some(action) => action.settle(text, worked),
+                    Some(action) => {
+                        action.outcome = outcome;
+                        action.settle(text, worked);
+                    }
 
                     None => actions.push(Action {
                         name: "approval".into(),
@@ -166,6 +250,7 @@ fn actions(messages: &[Message]) -> Vec<Action> {
                         changes: true,
                         result: Some(text),
                         worked,
+                        outcome,
                     }),
                 }
 
@@ -250,10 +335,7 @@ pub(super) fn note(task: &Task, messages: &[Message]) -> Option<String> {
     ];
 
     let draft = draft.map(|text| {
-        format!(
-            "Your last draft, which nobody has received: {}",
-            Value::String(clip(text, DRAFT_LIMIT))
-        )
+        format!("Your last draft, which nobody has received: {}", quoted(&text, DRAFT_LIMIT))
     });
 
     let taken = parts[0].len() + draft.as_ref().map_or(0, String::len) + 200;
@@ -307,10 +389,14 @@ pub(super) fn stopped(task: &Task, messages: &[Message], limit: Limit) -> String
         (false, more) => format!(" It tried {}, and {more} more.", tried.join(", ")),
     };
 
+    let cause = if task.unsaved.saturating_add(1) >= UNSAVED_LIMIT {
+        format!("{UNSAVED_LIMIT} steps in a row did not save where it stands")
+    } else {
+        format!("{STALL_LIMIT} steps in a row brought nothing new")
+    };
+
     format!(
-        "I stopped this task, because it did not save where it stands. {STALL_LIMIT} steps in a \
-         row brought nothing new, or {UNSAVED_LIMIT} ended without a checkpoint. The last one \
-         ended at its limit of {limit}.{tried} What it found is kept. Tell me what to do \
+        "I stopped this task, because {cause}. The last one ended at its limit of {limit}.{tried} What it found is kept. Tell me what to do \
          differently, or resume it to try again."
     )
 }
@@ -408,7 +494,7 @@ mod tests {
     fn a_long_history_keeps_the_newest_results_within_the_limit() {
         let mut messages = vec![step(1)];
 
-        for index in 0..200 {
+        for index in 0..300 {
             messages.push(call("file_read", &format!("{index}.txt")));
             messages.push(result("file_read", &"é".repeat(3_000)));
         }
@@ -418,7 +504,7 @@ mod tests {
         let note = note(&task(2, Some(0)), &messages).unwrap();
 
         assert!(note.len() <= state::TASK_CHECKPOINT_LIMIT, "{}", note.len());
-        assert!(note.contains("199.txt") && !note.contains("\"0.txt\""));
+        assert!(note.contains("299.txt") && !note.contains("\"0.txt\""));
         assert!(note.contains("Older calls are missing"));
         assert!(note.contains("Your last draft"));
     }
@@ -540,5 +626,73 @@ mod tests {
         let note = note(&task(4, Some(0)), &messages).unwrap();
 
         assert!(note.contains("a.txt") && note.contains("Older calls are missing"), "{note}");
+    }
+
+    #[test]
+    fn an_approval_settles_the_call_it_names_and_not_one_in_its_output() {
+        let text = format!(
+            "{APPROVED}deploy {{\"to\":\"{}\"}} and it has run once. Output: file_read",
+            "x".repeat(200)
+        );
+
+        let mut messages =
+            vec![step(1), call("deploy", "a"), call("file_read", "b"), step(2), approval(&text)];
+
+        // Longer results after it leave only a short line for the approval.
+
+        for index in 0..20 {
+            messages.push(call("file_write", &index.to_string()));
+            messages.push(result("file_write", &"Written. ".repeat(500)));
+        }
+
+        let note = note(&task(3, Some(0)), &messages).unwrap();
+        let line = |name: &str| note.lines().find(|line| line.starts_with(name)).unwrap();
+
+        assert!(line("- deploy").contains("approved by the user, and has run once"), "{note}");
+        assert!(line("- file_read").contains("no result was saved"), "{note}");
+    }
+
+    #[test]
+    fn work_before_a_handoff_stays_and_the_handoff_itself_is_no_work() {
+        let mut receipt = result("task", "The background goal is saved.");
+
+        receipt.id = "task-1-handoff".into();
+
+        let messages = [
+            call("file_write", "a.txt"),
+            result("file_write", "Written."),
+            call("task", "x"),
+            receipt,
+            step(2),
+        ];
+
+        let note = note(&task(2, Some(0)), &messages).unwrap();
+
+        assert!(note.contains("a.txt") && !note.contains("- task "), "{note}");
+        assert!(!note.contains("Older calls are missing"), "{note}");
+    }
+
+    #[test]
+    fn a_checkpoint_that_the_host_overtook_hides_no_work() {
+        let messages = [
+            step(1),
+            call("file_write", "a.txt"),
+            result("file_write", "Written."),
+            step(2),
+            call(CHECKPOINT, "x"),
+            result(CHECKPOINT, state::CHECKPOINT_SAVED),
+        ];
+
+        assert!(note(&task(3, Some(0)), &messages).unwrap().contains("a.txt"));
+    }
+
+    #[test]
+    fn quoting_never_takes_more_than_its_limit() {
+        for text in ["\u{1}", "\"", "\n", "\u{202e}", "é", "a"] {
+            let shown = quoted(&text.repeat(5_000), 600);
+
+            assert!(shown.len() <= 602, "{text:?} took {}", shown.len());
+            assert!(shown.len() > 300, "{shown}");
+        }
     }
 }

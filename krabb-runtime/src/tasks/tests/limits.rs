@@ -378,5 +378,5 @@ async fn a_task_that_never_saves_stops_even_when_it_finds_something_new_each_tim
     let text = book.run(TaskStatus::Blocked).await;
 
     assert_eq!(book.steps(), u64::from(state::UNSAVED_LIMIT));
-    assert!(text.contains("5 ended without a checkpoint"), "{text}");
+    assert!(text.contains("5 steps in a row did not save where it stands"), "{text}");
 }

@@ -272,6 +272,11 @@ impl Store {
             operation.polls = if changed { 0 } else { operation.polls.saturating_add(1) };
 
             operation.failures = 0;
+
+            if operation.accepted.is_none() {
+                task.stalls = 0;
+            }
+
             operation.accepted.get_or_insert(at);
             operation.phase = Phase::Observing;
             operation.receipt = Some(receipt.clone());

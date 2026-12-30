@@ -27,6 +27,8 @@ pub(crate) const STALL_LIMIT: u32 = 2;
 /// what a confused model spends, and keeps each of their calls in the note for the next step.
 pub(crate) const UNSAVED_LIMIT: u32 = 5;
 pub(crate) const CHECKPOINT_SAVED: &str = "Checkpoint saved; this step has ended.";
+/// The answer to a checkpoint call that the host overtook with one of its own.
+const CHECKPOINT_UNSAVED: &str = "This checkpoint was not saved; the host ended this step.";
 const NOT_FOUND: &str = "Task not found.";
 const ORPHANED: &str = "The run ended because its scheduler was uninstalled.";
 
@@ -740,7 +742,9 @@ impl Store {
             }
 
             let receipt = format!("{id}-checkpoint-{}", store.tasks[id].revision);
-            host_receipt(store, id, crate::tasks::CHECKPOINT, &receipt, CHECKPOINT_SAVED);
+            let text = if model { CHECKPOINT_SAVED } else { CHECKPOINT_UNSAVED };
+
+            host_receipt(store, id, crate::tasks::CHECKPOINT, &receipt, text);
         })
     }
 

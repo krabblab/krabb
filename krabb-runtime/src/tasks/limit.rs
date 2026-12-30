@@ -45,7 +45,7 @@ impl Limit {
     }
 }
 
-/// A step ended at a limit without a usable checkpoint, and every action in it has its answer.
+/// A step ended at a limit without a usable checkpoint, and no action of the host is left open.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reached {
     pub limit: Limit,

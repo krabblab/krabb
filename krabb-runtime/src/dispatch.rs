@@ -743,9 +743,7 @@ pub(crate) async fn execute_tool_with_registry(
 
             if let Some(approved) = cached {
                 if !approved {
-                    return Ok(ToolResult::text(
-                        "The matching operation was denied under the shared approval policy.",
-                    ));
+                    return Ok(ToolResult::text(tasks::work::DENIED_BEFORE));
                 }
 
                 true
