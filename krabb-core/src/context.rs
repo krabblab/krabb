@@ -157,6 +157,40 @@ pub fn boundary(messages: &[Message], retain: usize) -> Option<usize> {
     users.next().map(|_| boundary)
 }
 
+/// The ID of the host's note that tells a model whether its provider's own web search is on.
+pub const SEARCH_NOTE: &str = "krabb-web-search";
+
+/// What the note says when search is off because of REASON, a sentence that ends in a period.
+pub fn search_off(reason: &str) -> String {
+    format!(
+        "Web search: off, because {reason} When a request needs a web search, say in one sentence \
+         that it is off and why, with the fix when there is one, then answer what you can without \
+         it. Never present what you already know as searched. Do not use another search service in \
+         its place, such as a search engine opened with a fetch tool or the shell, unless the \
+         person asks for that one. A search tool listed among your tools is fine, since the owner \
+         installed it."
+    )
+}
+
+/// Turns the host's note in MESSAGES into one that search is off because of REASON, for a
+/// provider that finds out only while it builds the request.
+pub fn drop_search(messages: &mut Vec<Message>, reason: &str) {
+    let content = vec![Content::Text { text: search_off(reason) }];
+
+    if let Some(note) = messages.iter_mut().find(|message| message.id == SEARCH_NOTE) {
+        note.content = content;
+        return;
+    }
+
+    let session = messages.first().map(|message| message.session.clone()).unwrap_or_default();
+    let end = messages.iter().take_while(|message| message.role == Role::System).count();
+
+    messages.insert(
+        end,
+        Message { id: SEARCH_NOTE.into(), session, role: Role::System, sender: None, content },
+    );
+}
+
 /// Last resort after compaction: remove one complete old turn, retaining system messages.
 pub fn truncate(messages: &mut Vec<Message>) -> bool {
     let Some(protected) = messages.iter().rposition(|message| message.role == Role::User) else {

@@ -997,7 +997,7 @@ impl Store {
                     content: vec![krabb_core::types::Content::Text { text: notice.text.clone() }],
                 });
 
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
                 session.updated = now();
             }
 
@@ -1101,7 +1101,7 @@ fn host_receipt(store: &mut Store, session: &str, tool: &str, id: &str, text: &s
         content: vec![Content::Text { text: text.into() }],
     });
 
-    compact_messages(&mut session.messages);
+    compact_messages(&mut session.messages, store.limits.messages);
 }
 
 #[cfg(test)]

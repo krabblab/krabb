@@ -636,11 +636,17 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
 
     assert!(export_dir.join("Krabbfile").is_file());
 
+    // The own export has nothing to ask about.
+    let other = root.join("other-krabbfile");
+
+    fs::write(&other, "version = \"0.1\"\nplugins = []\n\n[config]\nname = \"Other\"\n").unwrap();
+
     let error = super::super::import_krabbfile_at_mode(
-        KrabbfileImport { path: Some(krabbfile.clone()), yes: false, force: true },
+        KrabbfileImport { path: Some(other), yes: false, force: true },
         &root,
         true,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -652,6 +658,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(missing.clone()), yes: true, force: false },
         &root,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -666,6 +673,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(invalid.clone()), yes: true, force: false },
         &root,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -676,6 +684,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(root.join("Krabbfile")), yes: true, force: true },
         &root,
     )
+    .await
     .unwrap();
 
     let _ = fs::remove_dir_all(root);

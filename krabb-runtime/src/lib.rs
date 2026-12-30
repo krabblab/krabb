@@ -92,6 +92,7 @@ mod isolation;
 mod krabbfile;
 mod launch;
 mod lifecycle;
+mod limits;
 mod listing;
 mod live;
 mod locks;
@@ -115,6 +116,7 @@ mod plugins;
 mod process;
 mod progress;
 mod provenance;
+mod provider_search;
 mod purge;
 mod recovery;
 #[cfg(test)]
@@ -314,9 +316,8 @@ pub(crate) fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
     encoded
 }
 
-const TOOL_STEPS: usize = 8;
-
 const CLI_LIST_PAGE_SIZE: usize = 5;
+
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
@@ -336,13 +337,14 @@ const PREVIEW_LINE_BYTES: usize = 240;
 const PREVIEW_ESCAPE_BYTES: usize = 6;
 const APPROVAL_TEXT_LIMIT: usize = 2_000;
 const TURN_LIMIT: std::time::Duration = krabb_core::plugin::TURN_LIMIT;
-const TOKEN_LIMIT: u64 = 128_000;
 const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024;
 const ARCHIVE_EXPANDED: u64 = 256 * 1024 * 1024;
 const ARCHIVE_FILES: usize = 10_000;
 const DOWNLOAD_CONNECT: u64 = 10;
 const DOWNLOAD_TIME: u64 = 120;
-const MEDIA_LIMIT: u64 = 4 * 1024 * 1024;
+/// The largest attachment that a setting may allow, so what was saved stays readable after a change.
+/// Encoded, it has to fit a protocol frame with room for the rest.
+const MEDIA_LIMIT: u64 = 5 * 1024 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 4 * 1024 * 1024;
 /// The budget left below which an image is left out instead of shrunk to fit.
@@ -481,6 +483,9 @@ struct ToolRegistry {
     /// Whether the provider runs this turn's tools inside its own call, which holds the provider
     /// until the call returns, so a tool cannot ask it for anything more.
     held: bool,
+    /// When the turn ends at the latest. With it, waiting for an approval costs the tool none of
+    /// its own time; without it, the tool's deadline also ends the wait.
+    until: Option<tokio::time::Instant>,
     /// The personality change asked for while the provider was held, made once its call returns.
     deferred: Arc<Mutex<Option<personality::Deferred>>>,
     /// The workspace a task step locks at its first mutating tool.
@@ -714,6 +719,10 @@ pub(crate) struct Config {
     operations: operations::Config,
     #[serde(default, skip_serializing_if = "concurrency::Config::is_default")]
     concurrency: concurrency::Config,
+    #[serde(default, skip_serializing_if = "limits::Config::is_default")]
+    limits: limits::Config,
+    #[serde(default, skip_serializing_if = "limits::Prompts::is_default")]
+    prompts: limits::Prompts,
     #[serde(default)]
     channels: BTreeMap<String, ChannelConfig>,
     #[serde(default)]
@@ -750,6 +759,8 @@ impl Default for Config {
             inference: inference::Config::default(),
             operations: operations::Config::default(),
             concurrency: concurrency::Config::default(),
+            limits: limits::Config::default(),
+            prompts: limits::Prompts::default(),
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),
@@ -1484,6 +1495,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         upgrade::before_command(&root, &home_service(&root), json).await?;
     }
 
+    if !settles_imports(&cli.command) && !cfg!(test) {
+        krabbfile::before_command(&home(), json);
+    }
+
     if moves(&cli.command) && !cfg!(test) {
         migrate::automatic(json)?;
     }
@@ -1551,7 +1566,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Service { command } => service(command, json)?,
         Command::Export(args) => export_krabbfile(args, json)?,
         Command::Validate(args) => validate_krabbfile(args, json)?,
-        Command::Import(args) => import_krabbfile(args, json)?,
+        Command::Import(args) => Box::pin(import_krabbfile(args, json)).await?,
 
         Command::Update(options) => {
             let updated = upgrade::run(options, &home(), json).await;

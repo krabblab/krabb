@@ -137,7 +137,7 @@ where
         std::fs::metadata(&attachment.path).map_err(|_| format!("{name} is unavailable."))?;
 
     if size.len() > attachments::LIMIT {
-        return Err(format!("{name} is larger than 4 MiB."));
+        return Err(format!("{name} is larger than 5 MiB."));
     }
 
     let bytes = std::fs::read(&attachment.path).map_err(|_| format!("{name} is unavailable."))?;

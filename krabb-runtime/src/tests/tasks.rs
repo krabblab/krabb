@@ -212,7 +212,11 @@ async fn milestones_follow_the_routing_message_at_a_paced_interval() {
 async fn updates_off_skips_the_routing_message() {
     let fixture = Fixture::new();
 
-    fixture.registry.route.pace.send_replace(progress::Pace::new(progress::Updates::Off));
+    fixture
+        .registry
+        .route
+        .pace
+        .send_replace(progress::Pace::new(progress::Updates::Off, Duration::from_secs(30)));
 
     let args = json!({"kind":"thoughtful", "message":"I'll compare the release notes."});
     let (result, mut notices) = fixture.classify(args, ApprovalMode::Off).await;

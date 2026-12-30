@@ -57,11 +57,11 @@ pub const TUI_RESERVATION_TTL: u64 = krabb_core::session::RESERVATION_TTL_SECOND
 // Half the record limit, leaving room for a compacted copy of recent history.
 const HISTORY_BYTES: u64 = BYTE_LIMIT / 2 - 1024 * 1024;
 
-pub fn compact_messages(messages: &mut Vec<Message>) {
+pub fn compact_messages(messages: &mut Vec<Message>, most: usize) {
     let mut sizes = messages.iter().map(message_bytes).collect::<Vec<_>>();
     let mut total = sizes.iter().sum::<u64>();
 
-    while messages.len() > krabb_core::session::MESSAGE_HISTORY_LIMIT || total > HISTORY_BYTES {
+    while messages.len() > most || total > HISTORY_BYTES {
         // The latest question and the newest message keep the turn in progress meaningful.
         let question = messages.iter().rposition(|message| message.role == Role::User);
 
@@ -425,6 +425,9 @@ pub struct Store {
     pub(crate) media_root: Option<PathBuf>,
     #[serde(skip)]
     pub(crate) admissions: super::media::Admissions,
+    /// The settings of the daemon. A command that only reads or repairs keeps the defaults.
+    #[serde(skip)]
+    pub(crate) limits: super::limits::Config,
     #[serde(skip)]
     swept: std::cell::RefCell<Option<BTreeMap<String, String>>>,
     #[cfg(test)]
@@ -637,7 +640,9 @@ impl Store {
 
             let message_count = session.messages.len();
 
-            compact_messages(&mut session.messages);
+            // A command that opens the file does not know the setting, so it cuts nothing the
+            // daemon may keep.
+            compact_messages(&mut session.messages, super::limits::MOST_MESSAGES);
             changed |= session.messages.len() != message_count;
 
             if session.inflight.is_some() && session.queued.len() > LIMIT {

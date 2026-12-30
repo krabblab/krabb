@@ -1,13 +1,14 @@
 use super::*;
 
 const SECOND: Duration = Duration::from_secs(1);
+const FIRST: Duration = Duration::from_secs(30);
 const MINUTE: Duration = Duration::from_secs(60);
 
 fn route(kind: routing::Kind, updates: Updates) -> routing::State {
     let route = routing::State::default();
 
     route.kind.send_replace(kind);
-    route.pace.send_replace(Pace::new(updates));
+    route.pace.send_replace(Pace::new(updates, FIRST));
     route
 }
 
@@ -36,22 +37,32 @@ async fn run(route: &routing::State, length: Duration) -> Vec<String> {
 fn quiet_turns_update_after_thirty_seconds_then_every_minute_and_frequent_ones_twice_as_often() {
     let thoughtful = routing::Kind::Thoughtful;
 
-    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None), Some(30 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Quiet, 1, Duration::ZERO, None), Some(30 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 30 * SECOND, None), Some(MINUTE));
-    assert_eq!(gap(thoughtful, Updates::Frequent, 1, Duration::ZERO, None), Some(15 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Frequent, 2, MINUTE, None), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None, FIRST), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 1, Duration::ZERO, None, FIRST), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 30 * SECOND, None, FIRST), Some(MINUTE));
 
-    assert_eq!(gap(thoughtful, Updates::Off, 0, Duration::ZERO, None), None);
-    assert_eq!(gap(routing::Kind::Fast, Updates::Frequent, 0, Duration::ZERO, None), None);
-    assert_eq!(gap(thoughtful, Updates::Quiet, CAP, Duration::ZERO, None), None);
-    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 20 * MINUTE, None), Some(2 * MINUTE));
+    assert_eq!(
+        gap(thoughtful, Updates::Frequent, 1, Duration::ZERO, None, FIRST),
+        Some(15 * SECOND)
+    );
+
+    assert_eq!(gap(thoughtful, Updates::Frequent, 2, MINUTE, None, FIRST), Some(30 * SECOND));
+
+    assert_eq!(
+        gap(thoughtful, Updates::Quiet, 2, Duration::ZERO, None, 3 * MINUTE),
+        Some(6 * MINUTE)
+    );
+
+    assert_eq!(gap(thoughtful, Updates::Off, 0, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(routing::Kind::Fast, Updates::Frequent, 0, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(thoughtful, Updates::Quiet, CAP, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 20 * MINUTE, None, FIRST), Some(2 * MINUTE));
 }
 
 #[test]
 fn tasks_update_by_a_tenth_of_their_expected_length_and_never_within_two_minutes() {
     let task = routing::Kind::Background;
-    let quiet = |sent, elapsed, expected| gap(task, Updates::Quiet, sent, elapsed, expected);
+    let quiet = |sent, elapsed, expected| gap(task, Updates::Quiet, sent, elapsed, expected, FIRST);
 
     assert_eq!(quiet(0, Duration::ZERO, None), Some(3 * MINUTE));
     assert_eq!(quiet(1, 3 * MINUTE, None), Some(3 * MINUTE));
@@ -63,15 +74,15 @@ fn tasks_update_by_a_tenth_of_their_expected_length_and_never_within_two_minutes
     assert_eq!(quiet(2, 120 * MINUTE, Some(60 * MINUTE)), Some(12 * MINUTE));
     assert!(quiet(2, 240 * MINUTE, Some(60 * MINUTE)) > quiet(2, 120 * MINUTE, Some(60 * MINUTE)));
 
-    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(10 * MINUTE)), Some(2 * MINUTE));
-    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(60 * MINUTE)), Some(3 * MINUTE));
-    assert_eq!(gap(task, Updates::Off, 1, MINUTE, Some(60 * MINUTE)), None);
+    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(10 * MINUTE), FIRST), Some(2 * MINUTE));
+    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(60 * MINUTE), FIRST), Some(3 * MINUTE));
+    assert_eq!(gap(task, Updates::Off, 1, MINUTE, Some(60 * MINUTE), FIRST), None);
     assert_eq!(quiet(CAP, MINUTE, None), None);
 }
 
 #[test]
 fn host_lines_count_tool_activity_in_the_known_language() {
-    let mut pace = Pace::new(Updates::Quiet);
+    let mut pace = Pace::new(Updates::Quiet, FIRST);
 
     assert_eq!(pace.line(), "Still working.");
 
@@ -148,12 +159,12 @@ fn milestones_are_one_short_line() {
 
 #[test]
 fn the_tool_is_offered_only_on_thoughtful_turns_and_task_steps_with_updates_on() {
-    let quiet = Pace::new(Updates::Quiet);
+    let quiet = Pace::new(Updates::Quiet, FIRST);
 
     assert!(offered(&quiet, routing::Kind::Thoughtful));
     assert!(offered(&quiet, routing::Kind::Background));
     assert!(!offered(&quiet, routing::Kind::Fast));
-    assert!(!offered(&Pace::new(Updates::Off), routing::Kind::Thoughtful));
+    assert!(!offered(&Pace::new(Updates::Off, FIRST), routing::Kind::Thoughtful));
     assert!(offered(&Pace::default(), routing::Kind::Background));
 }
 
@@ -312,4 +323,53 @@ async fn task_steps_of_different_lengths_update_rarely() {
     assert_eq!(run(&long, 2 * MINUTE).await.len(), 1);
     assert!(run(&long, 10 * MINUTE).await.is_empty());
     assert_eq!(run(&long, 3 * MINUTE).await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tool_after_a_long_approval_still_has_its_time() {
+    let (pace, _keep) = watch::channel(Pace::default());
+    let started = tokio::time::Instant::now();
+
+    tokio::time::sleep(MINUTE).await;
+
+    let waiting = Waiting::new(&pace);
+
+    tokio::time::sleep(8 * MINUTE).await;
+    drop(waiting);
+
+    let now = tokio::time::Instant::now();
+
+    assert_eq!(pace.borrow().deadline(Some(started), 5 * MINUTE), now + 4 * MINUTE);
+    assert_eq!(pace.borrow().deadline(None, 5 * MINUTE), now + 5 * MINUTE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_on_a_person_costs_a_tool_none_of_its_time() {
+    let (pace, _keep) = watch::channel(Pace::default());
+    let now = tokio::time::Instant::now();
+    let end = now + 60 * MINUTE;
+
+    let work = |wait: u32, run: u32| {
+        let pace = &pace;
+
+        async move {
+            let waiting = Waiting::new(pace);
+
+            tokio::time::sleep(wait * MINUTE).await;
+            drop(waiting);
+            tokio::time::sleep(run * MINUTE).await;
+        }
+    };
+
+    assert!(within(&pace, now + 5 * MINUTE, end, work(20, 4)).await.is_some());
+    assert_eq!(pace.borrow().waited(), 20 * MINUTE);
+
+    // An earlier wait does not count for the next tool.
+    let next = tokio::time::Instant::now();
+
+    assert!(within(&pace, next + 5 * MINUTE, end, work(1, 6)).await.is_none());
+    assert_eq!(next.elapsed(), 6 * MINUTE);
+
+    assert!(within(&pace, end + 5 * MINUTE, end, work(90, 0)).await.is_none());
+    assert_eq!(now.elapsed(), 60 * MINUTE);
 }

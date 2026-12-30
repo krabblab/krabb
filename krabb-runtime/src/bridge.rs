@@ -928,7 +928,7 @@ pub(crate) async fn bridge_with_media(
                             if !existing {
                                 history.push(message.clone());
 
-                                state::compact_messages(&mut history);
+                                state::compact_messages(&mut history, store.limits.messages);
                             }
 
                             (history, session.model.clone())
@@ -1067,7 +1067,7 @@ pub(crate) async fn bridge_with_media(
             };
 
             media::release(&resolved, &media_root, active_media);
-            let mut messages = turn_messages(&session_name, &home_root, history);
+            let mut messages = turn_messages(&session_name, &plugins.config, &home_root, history);
 
             let reach = access::event_grant(&plugins.config, channel_id, &event).reach();
 

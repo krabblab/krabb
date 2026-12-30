@@ -31,7 +31,11 @@ fn metadata(body: &serde_json::Value, model: &str) -> krabb_core::Result<Profile
     })?;
     let window = Window {
         tokens,
-        output: body["outputTokenLimit"].as_u64().unwrap_or(4096).min(4096).min(tokens / 2),
+        output: body["outputTokenLimit"]
+            .as_u64()
+            .unwrap_or(4096)
+            .min(krabb_core::limits::reply_tokens())
+            .min(tokens / 2),
     };
 
     window.input()?;

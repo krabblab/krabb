@@ -16,7 +16,8 @@ pub(crate) mod purpose;
 mod shell;
 
 const LIMIT: usize = 32;
-const LIFE: Duration = Duration::from_secs(300);
+/// How long a decision also answers the same request again.
+const REUSE: Duration = Duration::from_secs(300);
 const ID_BYTES: usize = 12;
 const MAC_BYTES: usize = 16;
 const TARGET_LIMIT: usize = 64 * 1024;
@@ -64,6 +65,8 @@ struct Pending {
 
 pub(crate) struct Gate {
     key: [u8; 32],
+    /// How long a request waits for its answer.
+    pub life: Duration,
     pending: BTreeMap<String, Pending>,
     decisions: Vec<(Target, Option<String>, bool, u64)>,
     /// The "Always allow" rules in force, loaded at start and added to as people save them.
@@ -78,6 +81,7 @@ impl Gate {
         getrandom::fill(&mut key).map_err(io::Error::other)?;
         Ok(Self {
             key,
+            life: crate::limits::Config::default().approval(),
             pending: BTreeMap::new(),
             decisions: Vec::new(),
             rules: Vec::new(),
@@ -117,7 +121,7 @@ impl Gate {
         let mut nonce = [0_u8; ID_BYTES];
         getrandom::fill(&mut nonce).map_err(io::Error::other)?;
         let id = crate::digest::hex(&nonce);
-        let expires = now.saturating_add(LIFE.as_secs());
+        let expires = now.saturating_add(self.life.as_secs());
         let (answer, receiver) = oneshot::channel();
         let (completion, _) = watch::channel(());
         let pending = Pending { target, summary, workspace, expires, answer, completion };
@@ -219,7 +223,7 @@ impl Gate {
             pending.target,
             pending.workspace,
             approved,
-            now.saturating_add(LIFE.as_secs()),
+            now.saturating_add(REUSE.as_secs()),
         ));
         Some(approved)
     }

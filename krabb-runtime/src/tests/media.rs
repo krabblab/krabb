@@ -244,6 +244,47 @@ fn newer_images_spend_the_image_budget_first() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn a_saved_picture_above_the_image_limit_is_shrunk_to_fit() {
+    let root = test_root("image-large");
+
+    fs::create_dir_all(&root).unwrap();
+
+    // Noise does not compress, so the file stays as large as its pixels.
+    let mut seed = 1_u32;
+
+    let picture = image::RgbImage::from_fn(1_400, 1_400, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
+    });
+
+    let path = root.join("large.jpg");
+    let file = fs::File::create(&path).unwrap();
+
+    // The format of phones, which `frame` can read only with a feature of the image library.
+    image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95).encode_image(&picture).unwrap();
+
+    let size = fs::metadata(&path).unwrap().len();
+
+    assert!((4 * 1024 * 1024..super::super::MEDIA_LIMIT).contains(&size), "{size}");
+
+    let mut messages = vec![Message {
+        id: "large".into(),
+        session: "image-session".into(),
+        role: Role::User,
+        sender: None,
+        content: vec![Content::Image { uri: format!("file://{}", path.display()), alt: None }],
+    }];
+
+    super::super::prepare_images(&mut messages, &root);
+
+    assert!(
+        matches!(&messages[0].content[0], Content::Image { uri, .. } if uri.starts_with("data:"))
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn handles_discord_audio_without_speech_plugin() {
     let content = vec![Content::Audio { uri: "file://voice.ogg".into(), mime: None }];
@@ -336,7 +377,7 @@ async fn expands_readable_file_attachments() {
     // The test binary is not a PDF reader, so this pins how unframed child output is reported.
 
     assert_eq!(rendered[6], "[File broken.pdf omitted because the PDF could not be read.]");
-    assert_eq!(rendered[7], "[File huge.log omitted because it is larger than 4 MiB.]");
+    assert_eq!(rendered[7], "[File huge.log omitted because it is too large.]");
     assert_eq!(rendered[8], "[File missing.txt omitted because it is unavailable.]");
 
     assert!(!rendered.iter().any(|item| item.contains(&root.display().to_string())));

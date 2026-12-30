@@ -211,7 +211,7 @@ fn missing(uri: &str, root: &Path) -> &'static str {
         .and_then(|path| std::fs::symlink_metadata(path).ok())
         .is_some_and(|metadata| metadata.is_file() && metadata.len() > MEDIA_LIMIT);
 
-    if large { "it is larger than 4 MiB" } else { "it is unavailable" }
+    if large { "it is too large" } else { "it is unavailable" }
 }
 
 async fn read_file(
@@ -411,18 +411,18 @@ struct Budget {
 }
 
 impl Budget {
-    /// The most bytes worth reading for one image, shrinking included.
-    fn readable(&self) -> usize {
-        if self.shrinks > 0 && self.left >= SHRINK_FLOOR { IMAGE_LIMIT } else { self.left }
+    /// The most bytes worth reading for one image, up to MOST when it can still be shrunk.
+    fn readable(&self, most: usize) -> usize {
+        if self.shrinks > 0 && self.left >= SHRINK_FLOOR { most } else { self.left }
     }
 }
 
 fn prepare_image(content: Content, media_root: &Path, budget: &mut Budget) -> Content {
-    let readable = budget.readable().min(IMAGE_LIMIT);
+    let readable = budget.readable(IMAGE_LIMIT);
 
     let image = match &content {
         Content::Image { uri, .. } if uri.starts_with("file://") => media_file(uri, media_root)
-            .and_then(|path| read_image(&path, readable))
+            .and_then(|path| read_image(&path, budget.readable(MEDIA_LIMIT as usize)))
             .and_then(|image| still(image, readable)),
 
         Content::Image { uri, .. } if uri.starts_with("data:image/") && readable > 0 => {

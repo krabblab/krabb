@@ -398,7 +398,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         } else if let Some(menu) = &app.menu {
             app.menu_fits = menu.draw(frame, popup_area, app.theme_enabled);
         } else if !approvals.is_empty() {
-            let summary = app.issued.get(&approvals[0]).cloned();
+            let summary = app.issued.get(&approvals[0]).map(|issued| issued.summary.clone());
             let rows =
                 approval_picker(&approvals[0], summary, app.approval_selection, app.theme_enabled);
 

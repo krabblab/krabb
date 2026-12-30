@@ -342,7 +342,7 @@ fn scheduled_tui_results_remain_non_system_in_later_turns() {
 
     assert!(history.iter().any(|message| message.id == "schedule-notice-8-10"));
 
-    let messages = turn_messages("origin", &root, history);
+    let messages = turn_messages("origin", &Config::default(), &root, history);
     let notice = messages.iter().find(|message| message.id.starts_with("schedule-notice-"));
 
     assert_eq!(notice.unwrap().role, Role::Assistant);

@@ -264,9 +264,16 @@ async fn configured_sandbox_does_not_fall_back_to_host_shell() {
     };
 
     assert!(
-        shell_with("touch host-marker", &root, Placement::Container(&sandbox), false, None)
-            .await
-            .is_err()
+        shell_with(
+            "touch host-marker",
+            &root,
+            Placement::Container(&sandbox),
+            false,
+            None,
+            crate::COMMAND_LIMIT
+        )
+        .await
+        .is_err()
     );
 
     assert!(!root.join("host-marker").exists());
@@ -296,9 +303,16 @@ async fn sandbox_smoke_runs_through_the_configured_runtime() {
     let sandbox =
         Sandbox { runtime: runtime.display().to_string(), image: "local/tool:latest".into() };
 
-    let output = shell_with("printf sandboxed", &root, Placement::Container(&sandbox), false, None)
-        .await
-        .unwrap();
+    let output = shell_with(
+        "printf sandboxed",
+        &root,
+        Placement::Container(&sandbox),
+        false,
+        None,
+        crate::COMMAND_LIMIT,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(String::from_utf8_lossy(&output.stdout), "sandboxed");
     assert!(!root.join("host-marker").exists());
@@ -328,8 +342,14 @@ async fn retries_launch_while_an_executable_is_open_for_writing() {
         drop(writable);
     });
 
-    let output =
-        super::capture(super::Command::new(&executable), None, super::Group::Child).await.unwrap();
+    let output = super::capture(
+        super::Command::new(&executable),
+        None,
+        super::Group::Child,
+        crate::COMMAND_LIMIT,
+    )
+    .await
+    .unwrap();
 
     release.join().unwrap();
 
@@ -1274,8 +1294,11 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
 
-    let elevated = shell_with(probe, &root, Placement::Host, true, None).await.unwrap();
-    let locked = shell_with(probe, &root, Placement::Host, false, None).await.unwrap();
+    let elevated =
+        shell_with(probe, &root, Placement::Host, true, None, crate::COMMAND_LIMIT).await.unwrap();
+
+    let locked =
+        shell_with(probe, &root, Placement::Host, false, None, crate::COMMAND_LIMIT).await.unwrap();
 
     assert!(elevated.status.success(), "{}", String::from_utf8_lossy(&elevated.stderr));
 
@@ -1289,6 +1312,26 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_command_ends_when_the_time_it_got_is_over() {
+    let root = test_root("krabb-tools-shell-limit");
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&root).unwrap();
+
+    let limit = Duration::from_millis(200);
+    let started = std::time::Instant::now();
+
+    let error =
+        shell_with("sleep 60", &root, Placement::Host, false, None, limit).await.unwrap_err();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(30));
+
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]
@@ -1367,7 +1410,8 @@ async fn bounds_command_output() {
 
     command.args(["-c", "yes output"]);
 
-    let error = super::capture(command, None, super::Group::Child).await.unwrap_err();
+    let error =
+        super::capture(command, None, super::Group::Child, crate::COMMAND_LIMIT).await.unwrap_err();
 
     assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
 
@@ -1482,7 +1526,10 @@ async fn a_program_that_stops_reading_its_input_reports_its_own_error() {
     command.args(["-c", "echo refused >&2; exit 3"]);
 
     let input = vec![b'x'; 4 * 1024 * 1024];
-    let output = super::capture(command, Some(&input), super::Group::Child).await.unwrap();
+
+    let output = super::capture(command, Some(&input), super::Group::Child, crate::COMMAND_LIMIT)
+        .await
+        .unwrap();
 
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "refused");

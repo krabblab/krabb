@@ -7,7 +7,6 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 ## Table Of Contents
 
 - [How To Read It](#how-to-read-it)
-- [Candidates](#candidates)
 - [Conversations And Turns](#conversations-and-turns)
 - [Tasks And Schedules](#tasks-and-schedules)
 - [Approval And Access](#approval-and-access)
@@ -39,34 +38,14 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 - A security or resource limit that becomes a setting stays checked in code. Its range is
   validated when `config.toml` is read, and a value outside it is refused.
 
-## Candidates
-
-The rows below marked **Setting** or **Bounded**, in the order they would help most.
-
-| Candidate | Now | Suggested Range | Who Asks For It |
-| --- | --- | --- | --- |
-| Tool steps and tokens in one reply | 8 steps, 128,000 tokens | 1 to 32 steps, with tokens to match | Owners whose agent stops partway through longer work. |
-| Length and time of a model reply | 4,096 tokens, 120 seconds on most routes | 256 to 32,768 tokens, 30 seconds to 1 hour | Owners of slow models, and anyone whose long answers are cut. |
-| Shell command time | 120 seconds | 5 seconds to 4 minutes in a reply, 9 in a task | Builds and test suites. More needs a longer tool bound too. |
-| Approval lifetime | 5 minutes | 1 to 60 minutes | People who are not beside their phone. |
-| Browser sessions and idle time | 2, 10 minutes | 1 to 8, 1 to 60 minutes | Homes with several people, and small boards. |
-| Computer session idle time | 10 minutes | 1 to 60 minutes | The same. |
-| Attachment size | 4 MiB | 1 to 5 MiB, and more only once files travel outside the protocol frame | Photos and voice notes from recent phones. |
-| Media cache per channel | 64 MiB, 256 files, 24 hours | 16 MiB to 1 GiB | Small disks, and busy groups. |
-| Kept logs | 30 days, 64 MiB | 1 to 365 days, 1 MiB to 1 GiB | Small disks, and people who keep records. |
-| Saved messages in a conversation | 1,000 | 100 to 10,000 | Long-running conversations. |
-| Task attempts before it blocks | 3 | 1 to 10 | Unreliable providers and connections. |
-| Progress timing | 30, 60, and 180 seconds | 10 seconds to 1 hour | People who find updates too frequent or too rare. |
-| Charter and task prompts | Built in | Text added after them | Owners who want a different working style. |
-
 ## Conversations And Turns
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Steps with tools in one reply | 8 | Bounded | Longer work needs more, and without a bound a confused model never stops. | `lib.rs` `TOOL_STEPS` |
+| Steps with tools in one reply | 8 | Setting, exists | `limits.steps`, 1 to 32. Without a bound a confused model never stops. | `limits.rs` |
 | Tool calls in one step | 16 | Fixed | The provider plugins share the same bound. | `lib.rs` `TOOL_CALLS` |
 | Tools in one agent turn | 300 seconds | Fixed | Clients, channels, and plugins size their own waits from it. Longer work is a task, and `inference.max_seconds` bounds learned waits for the model. | `krabb-core/src/plugin.rs` `TURN_LIMIT` |
-| Saved messages in a conversation | 1,000 | Bounded | Disk use against history. Compaction already follows the model's window. | `krabb-core/src/session.rs` `MESSAGE_HISTORY_LIMIT` |
+| Saved messages in a conversation | 1,000 | Setting, exists | `limits.messages`, 100 to 10,000. Compaction already follows the model's window. | `limits.rs` |
 | Kept conversations and deliveries | 100 | Bounded | Large groups may want more. The whole file stays under its byte limit. | `state.rs` `LIMIT` |
 | Kept schedule conversations | 1,000 | Fixed | One for each schedule the scheduler holds. | `state.rs` `WORK_SESSION_LIMIT` |
 | Session file | 32 MiB | Fixed | It is read into memory at each start. | `state.rs` `BYTE_LIMIT` |
@@ -82,7 +61,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
 | Saved tasks | 64 | Bounded | Busy homes reach it. Each is held in memory and saved with every step. | `state/tasks.rs` `LIMIT` |
-| Failed attempts before a task blocks | 3 | Bounded | Depends on how reliable the provider is. | `state/tasks/retry.rs` `ATTEMPTS` |
+| Failed attempts before a task blocks | 3 | Setting, exists | `limits.attempts`, 1 to 10. | `limits.rs` |
 | Longest wait between attempts | 1 hour | Fixed | Doubles from seconds, and follows a provider's own answer when it gives one. | `state/tasks/retry.rs` |
 | Task instructions and checkpoint | 64 KiB, 32 KiB | Fixed | Both are sent to the model at each step. | `krabb-core/src/task.rs` `INSTRUCTION_LIMIT`, `state/tasks.rs` `CHECKPOINT_LIMIT` |
 | One background step | 10 minutes | Fixed | `inference.max_seconds` and learned waits already move it. | `routing.rs` `STEP_LIMIT` |
@@ -96,7 +75,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Life of an approval | 5 minutes | Bounded | A longer life helps people away from their phone, and leaves a signed code valid for longer. The turn's tool bound, the TUI, and the plugin protocol wait must follow it. | `approval.rs` `LIFE` |
+| Life of an approval | 5 minutes | Setting, exists | `limits.approval_minutes`, 1 to 60. A longer life leaves a signed code valid for longer. A granted one answers the same request again for 5 minutes, whatever the setting. | `limits.rs`, `approval.rs` `REUSE` |
 | Approvals waiting at once | 32 | Fixed | Prevents a flood of questions. | `approval.rs` `LIMIT` |
 | Length of the shown action | 512 bytes of arguments, 1,024 for schedules | Fixed | A longer request is refused, since a person must see all they approve. | `lib.rs` `APPROVAL_ARGUMENT_LIMIT`, `APPROVAL_SCHEDULE_LIMIT` |
 | Saved approval rules | 256 | Fixed | Keeps matching cheap and `config.toml` readable. | `access/rules.rs` `LIMIT` |
@@ -112,9 +91,9 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
 | Default models | One for each provider | Setting, exists | `model` and each provider's variable replace them. | `intelligence/*/src/model.rs` |
-| Tokens in one turn, all steps together | 128,000 | Bounded | Stops a runaway turn. More tool steps need more, so it must move with them. | `lib.rs` `TOKEN_LIMIT` |
-| One model request | 120 seconds, Codex 115, Ollama 300, local 600 | Bounded | Slow models and long replies need more, and `inference.max_seconds` does not raise it. | `intelligence/*/src/main.rs`, `intelligence/codex/src/codex.rs` `TURN_TIMEOUT` |
-| Longest model reply | 4,096 tokens on most routes | Bounded | Long answers are cut, and longer ones cost more. | `intelligence/*/src/model.rs`, `intelligence/anthropic/src/context.rs` |
+| Tokens in one turn, all steps together | 128,000 | Setting, exists | `limits.turn_tokens`, 16,000 to 1,024,000. Stops a runaway turn. | `limits.rs` |
+| One model request | 120 seconds, Codex 115, Ollama 300, local 600 | Setting, exists | `limits.reply_seconds`, 30 to 3,600. Ollama agrees its waits with the host instead. | `krabb-core/src/limits.rs` `reply_time` |
+| Longest model reply | 4,096 tokens on most routes | Setting, exists | `limits.reply_tokens`, 256 to 32,768. Longer replies cost more. | `krabb-core/src/limits.rs` `reply_tokens` |
 | Context of a local server that reports none | 4,096 tokens | Setting, exists | `KRABB_LOCAL_CONTEXT_LENGTH` and `KRABB_OLLAMA_CONTEXT_LENGTH`. | `intelligence/local/src/server.rs` `FALLBACK_CONTEXT` |
 | Turns kept whole when compacting | 2 | Fixed | The person must still see what they last asked. | `ipc.rs` `COMPACT_RETAIN_TURNS` |
 | Wait for a short reply | 60 seconds at first | Fixed | Learned waits replace it once a model was timed. | `routing.rs` `FAST_LIMIT` |
@@ -128,8 +107,8 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
 | Progress updates in one turn | 5 | Fixed | Prevents a flood. `progress` changes the pace or turns them off, never the cap. | `progress.rs` `CAP` |
-| Silence before an update | 30 seconds, then 60 | Bounded | The three modes may be too coarse. | `progress.rs` `THOUGHTFUL_FIRST`, `THOUGHTFUL_NEXT` |
-| Silence before a task's update | 3 minutes, never under 2 | Bounded | The same. The floor prevents a flood. | `progress.rs` `TASK_FIRST`, `TASK_FLOOR` |
+| Silence before an update | 30 seconds, then 60 | Setting, exists | `limits.progress_seconds`, 10 to 3,600, and the next ones take twice as long. | `limits.rs`, `progress.rs` |
+| Silence before a task's update | 3 minutes, never under 2 | Setting, exists | Six times `limits.progress_seconds`, never under four times. The floor prevents a flood. | `progress.rs` `TASK_FIRST`, `TASK_FLOOR` |
 | Typing indicator timing | Half a second, then natural pauses | Fixed | Each platform's own indicator decides what is possible. | `typing.rs` |
 | Attempts to confirm a received message | 3 | Fixed | The channel plugin restarts between them. | `lib.rs` `ACK_ATTEMPTS` |
 | Rows in one listing | 5 in a terminal, 20 in a chat | Fixed | Terminal lists have pages. A chat list stops at 20. | `lib.rs` `CLI_LIST_PAGE_SIZE`, `slash.rs` `LIST` |
@@ -139,13 +118,13 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Largest attachment | 4 MiB | Bounded | Recent phones make larger photos. It must stay under half a protocol frame once encoded, so a higher limit needs another way to pass files. | `lib.rs` `MEDIA_LIMIT` |
+| Largest attachment | 4 MiB | Setting, exists | `limits.attachment_mebibytes`, 1 to 5. Encoded, it has to fit a protocol frame, so more needs another way to pass files. | `krabb-core/src/limits.rs` `attachment`, `lib.rs` `MEDIA_LIMIT` |
 | Attached text file | 64 KiB | Fixed | It goes into the model's context whole. | `lib.rs` `FILE_LIMIT` |
 | Saved media | 64 MiB, 1,024 files | Bounded | Depends on the disk. | `media.rs` `BYTE_LIMIT`, `FILE_LIMIT` |
 | Reading a PDF | 30 seconds, 1 GiB of memory | Fixed | A PDF comes from outside, so its reader is confined. | `pdf.rs` `TIME`, `MEMORY` |
 | Credentials file | 1 MiB | Fixed | Far above any real one. | `credentials.rs` `LIMIT` |
 | Diagnostic bundle | 10 MiB | Fixed | GitHub and most mail servers accept it. | `bundle.rs` `LIMIT` |
-| Kept logs | 30 days, 64 MiB and 1,000 files a folder | Bounded | Small disks want less, and audits want more. | `storage.rs` |
+| Kept logs | 30 days, 64 MiB and 1,000 files a folder | Setting, exists | `limits.log_days` and `limits.log_mebibytes`. The number of files is fixed. | `limits.rs`, `storage.rs` |
 | Kept cache | 30 days, 256 MiB, 1,000 files | Bounded | Depends on the disk. | `storage.rs` |
 | Kept backups | 7 | Setting, exists | `backups.keep`. | `backup.rs` |
 
@@ -167,14 +146,14 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| One shell command | 120 seconds | Bounded | Builds and tests take longer. The range must stay inside the turn or step it runs in. | `tools/src/main.rs` `COMMAND_LIMIT` |
+| One shell command | 110 seconds | Setting, exists | `limits.shell_seconds`, 5 to 540, and at most 240 in a reply. It has to end before the turn or step that runs it. | `limits.rs` `REPLY_SHELL`, `TASK_SHELL` |
 | Container for shell commands | 1 GiB of memory, 2 CPUs, 128 processes, 64 MiB of `/tmp` | Bounded | Builds need more. | `tools/src/shell.rs` |
 | Output of a command | 2 MiB | Fixed | Bounded by the protocol frame. The model sees less. | `tools/src/main.rs` `OUTPUT_LIMIT` |
 | One search | 10 seconds, 10,000 files, 256 MiB, 64 levels | Fixed | A search that needs more needs a narrower folder. | `tools/src/main.rs` `SEARCH_TIME`, `SEARCH_FILES`, `SEARCH_BYTES`, `SEARCH_DEPTH` |
 | Reading a web page | 15 seconds, 2 MiB, 3 redirects | Fixed | Protects against pages that never end. | `tools/src/main.rs` `FETCH_TIME`, `FETCH_BODY_LIMIT`, `FETCH_REDIRECT_LIMIT` |
 | Text kept of a web page | 48 KiB | Bounded | Large windows have room for more. | `tools/src/main.rs` `FETCH_TEXT_LIMIT` |
-| Browser sessions at once | 2 | Bounded | Each one runs a browser, so memory decides. | `browser/src/main.rs` `SESSION_LIMIT` |
-| Idle browser and computer sessions | 10 minutes | Bounded | Memory against starting again. | `browser/src/main.rs` `SESSION_IDLE`, `computer/src/main.rs` `SESSION_IDLE` |
+| Browser sessions at once | 2 | Setting, exists | `limits.browser_sessions`, 1 to 8. Each one runs a browser, so memory decides. | `limits.rs` |
+| Idle browser and computer sessions | 10 minutes | Setting, exists | `limits.idle_minutes`, 1 to 60. | `limits.rs` |
 | Screen of the isolated display | 1280 by 720 | Setting | Some applications need more room. Larger pictures cost more tokens. | `computer/src/main.rs` `SCREEN` |
 | One transcription | 120 seconds | Bounded | Slow boards and long voice notes. | `whisper/src/main.rs` `COMMAND_LIMIT` |
 
@@ -191,7 +170,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Media cache of each channel | 64 MiB, 256 files | Bounded | Depends on the disk and the groups. One setting should serve every channel. | `channels/*/src` `MEDIA_CACHE_LIMIT`, `MEDIA_CACHE_FILES`; `channels/line/src/media.rs` `CACHE_LIMIT` |
+| Media cache of each channel | 64 MiB, 256 files | Setting, exists | `limits.cache_mebibytes`, 16 to 1,024, for every channel. The number of files is fixed. | `krabb-core/src/limits.rs` `cache` |
 | Life of cached media | 24 hours | Bounded | The same. | `channels/signal/src/main.rs` `MEDIA_TTL` |
 | Messages waiting for the daemon | 4,096, or 256 for Discord and webhooks | Fixed | Protects memory while the daemon is down. | `channels/slack/src/main.rs` `INBOX_LIMIT`, `krabb-libs/webhook/src/inbox.rs` `QUEUE_LIMIT` |
 | Slack history check | Every 60 seconds, 15 messages | Fixed | Slack's own limits for new applications. | `channels/slack/src/main.rs` `HISTORY_INTERVAL`, `HISTORY_LIMIT` |
@@ -219,7 +198,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | Typewriter effect | On, 16 milliseconds a step | Setting, exists | The TUI saves whether it is on. Its speed follows the reply. | `clients/tui/src/ui.rs` `TYPEWRITER_INTERVAL` |
 | Lines that show work in progress | Built-in sentences | Setting | Purely taste. Plain text also helps a screen reader. | `clients/tui/src/ui/generation.rs` `GENERATION_MESSAGES` |
 | Open tabs | 10 | Fixed | One for each number key. | `clients/tui/src/ui/tabs.rs` `LIMIT` |
-| Attachments in one message | 8, 4 MiB each | Fixed | Follows the message limits above. | `clients/tui/src/attachments.rs` `MAX`, `LIMIT` |
+| Attachments in one message | 8 | Fixed | Follows the message limits above. | `clients/tui/src/attachments.rs` `MAX` |
 | Remembered inputs | 100 | Fixed | Enough to go back a day, and it is saved in plain text. | `clients/tui/src/data.rs` `HISTORY_LIMIT` |
 | Attempts to reconnect | 6 | Fixed | After them the window says how to come back. | `clients/tui/src/ui/reconnect.rs` `ATTEMPTS` |
 
@@ -228,8 +207,8 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | Text | Class | Why | Code |
 | --- | --- | --- | --- |
 | Personality, `KRAB.md` and `KLAW.md` | Setting, exists | Each home holds its own copy, which `/hatch` or an editor changes. | `templates/KRAB.md`, `templates/KLAW.md` |
-| Charter: safety, honesty, and how tools are used | Bounded | An owner may add to it. Its safety rules must stay, since other text can come from outside. | `templates/CHARTER.md` |
-| How a background task works and reports | Bounded | The same. | `tasks/worker.rs` `TASK_PROMPT` |
+| Charter: safety, honesty, and how tools are used | Bounded | `prompts.charter` adds to it, up to 4,096 bytes. Its safety rules must stay, since other text can come from outside. | `templates/CHARTER.md` |
+| How a background task works and reports | Bounded | The same, with `prompts.tasks`. | `tasks/worker.rs` `TASK_PROMPT` |
 | How a conversation is summarized | Fixed | A poor summary silently loses what a person said. | `compaction/summary.rs` `INSTRUCTIONS` |
 | Sentence around a quoted message | Fixed | It marks the quote as data, a guard against injected instructions. | `krabb-core/src/reply.rs` `PREFIX` |
 | Errors, confirmations, and help | Fixed | Translation would be its own feature, with every text in one catalog, not a setting for each. | Every crate |

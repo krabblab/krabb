@@ -7,6 +7,7 @@ members = [
     "krabb-libs/http",
     "krabb-libs/text",
     "krabb-libs/webhook",
+    "krabb-libs/keyring",
     "krabb-libs/log",
     "krabb-libs/file",
     "krabb-libs/migrations",
@@ -67,6 +68,7 @@ krabb-bridge = { path = "krabb-libs/bridge", version = "=0.1.4", package = "krab
 krabb-core = { path = "krabb-core", version = "=0.1.4", package = "krabb-core-zmmzf54v" }
 krabb-date = { path = "krabb-libs/date", version = "=0.1.4", package = "krabb-libs-date-zmmzf54v" }
 krabb-file = { path = "krabb-libs/file", version = "=0.1.4", package = "krabb-libs-file-zmmzf54v" }
+krabb-keyring = { path = "krabb-libs/keyring", version = "=0.1.4", package = "krabb-libs-keyring-zmmzf54v" }
 krabb-log = { path = "krabb-libs/log", version = "=0.1.4", package = "krabb-libs-log-zmmzf54v" }
 krabb-migrations = { path = "krabb-libs/migrations", version = "=0.1.4", package = "krabb-libs-migrations-zmmzf54v" }
 krabb-process = { path = "krabb-libs/process", version = "=0.1.4", package = "krabb-libs-process-zmmzf54v" }
@@ -84,12 +86,11 @@ clap_complete = "4"
 futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
 jiff = { version = "1.0.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-keyring = { version = "4.2.0", default-features = true }
 ring = "0.17"
 rustix = { version = "1.1", features = ["process"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
-image = { version = "0.25", default-features = false, features = ["gif", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 pdf-extract = "0.12"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 serde = { version = "1", features = ["derive"] }

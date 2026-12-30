@@ -100,7 +100,7 @@ impl Store {
             if !session.messages.iter().any(|item| item.id == message.id) {
                 session.messages.push(message.clone());
 
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
             }
 
             session.status = "working".into();

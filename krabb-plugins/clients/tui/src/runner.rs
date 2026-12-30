@@ -698,7 +698,7 @@ where
                 continue;
             }
 
-            if line == "/model list" {
+            if line == "/model list" || line.starts_with("/model list ") {
                 let text = if !model_plugin_available {
                     "The selected model plugin is unavailable.".into()
                 } else {
@@ -710,7 +710,16 @@ where
                         serde_json::json!({"plugin": plugin}),
                     )
                     .await {
-                        Ok(value) => value["text"].as_str().unwrap_or("The model plugin returned no model list.").to_owned(),
+                        Ok(value) => {
+                            let text = value["text"]
+                                .as_str()
+                                .unwrap_or("The model plugin returned no model list.");
+
+                            let part = line.strip_prefix("/model list").unwrap_or_default();
+
+                            krabb_text::models::narrowed(text, part, usize::MAX)
+                        }
+
                         Err(error) => format!("Model list failed: {}", sentence(error.to_string())),
                     }
                 };
@@ -721,7 +730,7 @@ where
             }
 
             if line == "/model set" {
-                output.write_all(b"Usage: /model set <id>\nUse /model list to see Codex \
+                output.write_all(b"Usage: /model set <id>\nUse /model list to see the \
                                   models.\n> ").await?;
                 output.flush().await?;
                 continue;

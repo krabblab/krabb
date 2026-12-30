@@ -5,6 +5,11 @@ permissions = ["network"]
 secrets = ["KRABB_OPENROUTER_KEY"]
 check = true
 
+[[commands]]
+name = "openrouter"
+description = "List the OpenRouter models your key can use."
+interactive = false
+
 [protocol]
 major = 0
 minor = 3

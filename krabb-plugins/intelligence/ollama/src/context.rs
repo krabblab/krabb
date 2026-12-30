@@ -65,7 +65,7 @@ async fn profile_at(
         }
     };
 
-    let window = Window { tokens, output: (tokens / 2).min(4096) };
+    let window = Window { tokens, output: (tokens / 2).min(krabb_core::limits::reply_tokens()) };
 
     window.input()?;
     let execution = super::execution::profile(

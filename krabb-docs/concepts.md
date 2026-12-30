@@ -149,7 +149,7 @@ appear.
 
 | Rule | Value |
 | --- | --- |
-| Transcript size | Up to 1,000 messages, tool calls and results included. |
+| Transcript size | Up to 1,000 messages, tool calls and results included. `limits.messages` changes it. |
 | When the context fills up | Older turns are summarized in what the model sees, and the stored history stays intact. |
 | Models with no known context window | See a `/compact` summary or the opening request, plus the latest 100 messages. |
 

@@ -166,7 +166,7 @@ pub(super) async fn session_answer(
         .await?;
     }
 
-    let mut messages = crate::turn_messages(id, &state.home, messages);
+    let mut messages = crate::turn_messages(id, &state.config, &state.home, messages);
 
     let reach = {
         let store = state.sessions.lock().map_err(lock)?;

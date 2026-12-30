@@ -714,7 +714,7 @@ async fn compact(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginE
         &context[..boundary],
         host.call,
         &cleanup,
-        host.plugins.config.inference.task_millis(),
+        (&host.plugins.config.limits, host.plugins.config.inference.task_millis()),
         (&host.plugins.inference, host.plugins.config.inference.day_tokens),
     );
 
@@ -917,7 +917,7 @@ async fn change(
             &request,
             host.call,
             &cleanup,
-            inference.task_millis(),
+            (&host.plugins.config.limits, inference.task_millis()),
             std::time::Duration::from_secs(inference.queue_seconds),
             host.plugins.config.concurrency.calls(),
         ));
@@ -1036,7 +1036,9 @@ async fn model(
             host.provider
         )),
 
-        "list" => models(host).await,
+        "list" => models(host, caller, "").await,
+
+        list if list.starts_with("list ") => models(host, caller, &list["list ".len()..]).await,
 
         name => {
             if name.len() > META_LIMIT
@@ -1076,7 +1078,11 @@ async fn schedule(host: &Host<'_>) -> Result<String, PluginError> {
     })
 }
 
-async fn models(host: &Host<'_>) -> Result<String, PluginError> {
+/// How much of a model list one message shows.
+const LIST_LIMIT: usize = 3400;
+
+/// Lists the models of the provider whose id or name holds PART.
+async fn models(host: &Host<'_>, caller: &Caller<'_>, part: &str) -> Result<String, PluginError> {
     let Some(plugin) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
     else {
@@ -1098,13 +1104,31 @@ async fn models(host: &Host<'_>) -> Result<String, PluginError> {
         ))
         .await?;
 
-    let text = match (response.result, response.error) {
-        (Some(value), None) => value["text"].as_str().map(str::to_owned),
-        _ => None,
-    };
+    if let Some(error) = response.error {
+        let reason = crate::sentence(error.message);
 
-    Ok(text
-        .map_or_else(|| "The model list is unavailable right now.".into(), |text| clip(text, 3500)))
+        warn!(
+            session = caller.session,
+            error = %diagnostic(reason.clone()),
+            "The provider's models could not be listed."
+        );
+
+        // A provider's own words can name the owner's account, which a chat never shows.
+        if caller.channel() {
+            return Ok("The model list is unavailable right now.\nSend /model <name> to switch \
+                       without the list."
+                .into());
+        }
+
+        return Ok(format!("{reason}\nSend /model <name> to switch without the list."));
+    }
+
+    let value = response.result.unwrap_or_default();
+
+    Ok(value["text"].as_str().map_or_else(
+        || "The model list is unavailable right now.".into(),
+        |text| krabb_text::models::narrowed(text, part, LIST_LIMIT),
+    ))
 }
 
 fn session(
@@ -1114,12 +1138,15 @@ fn session(
     arguments: &str,
 ) -> Result<Reply, PluginError> {
     let (action, code) = arguments.split_once(char::is_whitespace).unwrap_or((arguments, ""));
+
     let code = code.trim();
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
     let current = store.sessions.get(caller.session);
     let working = current.is_some_and(|session| session.status == "working");
+
     let ending =
         current.is_some_and(|session| session.inflight.is_some() || session.reservation_active);
+
     let count = current.map_or(0, |session| session.conversation().count());
 
     match action {
@@ -1179,6 +1206,7 @@ fn session(
 /// Deletes history only after the same sender repeats the command with a fresh code.
 fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<String, PluginError> {
     let key = confirmer(caller);
+
     let mut pending = CONFIRMATIONS.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
 
@@ -1246,6 +1274,7 @@ fn restart(store: &mut state::Store, session: &str) -> Result<bool, PluginError>
 
 fn workspace(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {
     let store = host.sessions.lock().map_err(|_| state::POISONED)?;
+
     let isolated = store
         .sessions
         .get(caller.session)

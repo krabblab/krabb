@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod context;
 mod continuation;
 mod model;
@@ -33,7 +34,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(120)))
         .build()
         .map_err(|error| {
             krabb_core::Error::Denied(format!("OpenRouter client failed: {error}."))
@@ -46,7 +47,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "openrouter".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: vec![],
+            commands: vec![krabb_http::models::command("openrouter", "OpenRouter")],
         },
         move |request, emitter| {
             let client = client.clone();
@@ -65,6 +66,14 @@ async fn generate(
         Request::Call { id, method, params, .. } => (id, method, params),
         Request::Note { .. } => return Ok(None),
     };
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "openrouter", "OpenRouter")?;
+
+        let listed = catalog::list(client, &credential()?, &base_url()?).await?;
+
+        return Ok(Some(Response::ok(id, listed)));
+    }
 
     if method == "check" {
         let request = client.get(format!("{}/key", base_url()?)).bearer_auth(credential()?);

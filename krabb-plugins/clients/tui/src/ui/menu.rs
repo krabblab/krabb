@@ -64,6 +64,9 @@ pub(super) struct Menu {
     entries: Vec<Entry>,
     selected: usize,
     parent: Option<Box<Menu>>,
+    /// Every choice of a list that typing narrows, and what is typed. Other menus ignore letters.
+    every: Vec<Entry>,
+    typed: String,
     /// Whether the text above names a risk, which must be readable in full to accept it.
     risky: bool,
 }
@@ -90,11 +93,41 @@ impl Menu {
 
     /// The title, with the place in a list too long to show at once.
     pub(super) fn heading(&self) -> String {
+        let title = match self.typed.as_str() {
+            "" => self.title.clone(),
+            typed => format!("{}: {typed}", self.title),
+        };
+
         if self.entries.len() <= ROWS {
-            return self.title.clone();
+            return title;
         }
 
-        format!("{} {} of {}", self.title, self.selected + 1, self.entries.len())
+        format!("{title} {} of {}", self.selected + 1, self.entries.len())
+    }
+
+    /// Shows the choices whose model holds what is typed, and always those that are no model.
+    fn narrow(&mut self) {
+        let part = self.typed.to_lowercase();
+
+        let fits = |entry: &&Entry| {
+            !crate::valid_model(&entry.label) || entry.label.to_lowercase().contains(&part)
+        };
+
+        self.entries = self.every.iter().filter(fits).cloned().collect();
+
+        // Without a match, Enter goes on typing and never picks the choice that takes a model away.
+        let is_next = |entry: &Entry| {
+            crate::valid_model(&entry.label) || matches!(entry.choice, Choice::Fill(_))
+        };
+
+        self.selected = self.entries.iter().position(is_next).unwrap_or(0);
+
+        // What was typed so far is the start of a name that no list has.
+        for entry in &mut self.entries {
+            if let Choice::Fill(command) = &mut entry.choice {
+                command.push_str(&self.typed);
+            }
+        }
     }
 
     /// Starts on the entry labelled CURRENT and marks it.
@@ -138,7 +171,11 @@ impl Menu {
             return vec![back];
         }
 
-        vec![("↑/↓", "Move"), ("Enter", "Choose"), back]
+        if self.every.is_empty() {
+            return vec![("↑/↓", "Move"), ("Enter", "Choose"), back];
+        }
+
+        vec![("↑/↓", "Move"), ("a-z", "Search"), ("Enter", "Choose"), back]
     }
 
     /// Draws the menu and returns whether all of its text fits in AREA.
@@ -228,6 +265,13 @@ impl App {
             KeyCode::End => menu.selected = last,
             KeyCode::Esc => self.menu_back(),
             KeyCode::Enter => return self.menu_choose(blocked),
+
+            KeyCode::Char(letter) if !menu.every.is_empty() && !letter.is_whitespace() => {
+                menu.typed.push(letter);
+                menu.narrow();
+            }
+
+            KeyCode::Backspace if menu.typed.pop().is_some() => menu.narrow(),
 
             _ => {}
         }
@@ -623,8 +667,13 @@ fn models(listed: &[serde_json::Value], asked: &Models, intro: &str) -> Menu {
 
     entries.push(entry("Type another model", "", Choice::Fill(prefix.clone())));
 
-    Menu { title: "Model".into(), intro: intro.into(), entries, ..Menu::default() }
-        .starting_at(&asked.current)
+    let menu = Menu { title: "Model".into(), intro: intro.into(), entries, ..Menu::default() }
+        .starting_at(&asked.current);
+
+    // A list that shows at once needs no search.
+    let every = if menu.entries.len() > ROWS { menu.entries.clone() } else { Vec::new() };
+
+    Menu { every, ..menu }
 }
 
 /// The checklist as it fills an empty conversation.

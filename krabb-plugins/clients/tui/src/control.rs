@@ -60,7 +60,8 @@ pub(super) async fn control_as(
         })?;
 
     let streaming_turn = matches!(method, "session.answer" | "session.command");
-    let negotiate = method == "session.answer";
+    let asks = matches!(method, "session.compact" | "command.run");
+    let negotiate = asks || method == "session.answer";
 
     if negotiate && let Some(params) = params.as_object_mut() {
         params.insert(krabb_core::execution::ENVELOPE.into(), Value::Bool(true));
@@ -68,7 +69,7 @@ pub(super) async fn control_as(
 
     let wait = if streaming_turn {
         STREAMING_TURN_TIMEOUT
-    } else if matches!(method, "session.compact" | "command.run") {
+    } else if asks {
         COMPACTION_TIMEOUT
     } else {
         CONTROL_TIMEOUT
@@ -160,8 +161,15 @@ pub(super) async fn control_as(
 
                         let notice = format_approval_notice(id, tool, arguments, command, text);
 
-                        let _ =
-                            events.send(EngineEvent::Approval { id: id.into(), summary, notice });
+                        let life =
+                            value["seconds"].as_u64().map_or(APPROVAL_LIFE, Duration::from_secs);
+
+                        let _ = events.send(EngineEvent::Approval {
+                            id: id.into(),
+                            summary,
+                            notice,
+                            life,
+                        });
                     }
 
                     continue;

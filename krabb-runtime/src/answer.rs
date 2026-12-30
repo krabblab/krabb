@@ -335,6 +335,8 @@ pub(crate) async fn answer_with_registry(
 
     let isolated = workspace.is_some_and(worktree::isolated);
 
+    registry.until = Some(deadline);
+
     {
         let store = sessions.lock().map_err(|_| state::POISONED)?;
         let current = store.sessions.get(session);
@@ -361,6 +363,7 @@ pub(crate) async fn answer_with_registry(
         } else {
             progress::setting(&plugins.config, channel)
         },
+        plugins.config.limits.progress(),
     ));
 
     if let Some(run) = &registry.run {
@@ -454,8 +457,17 @@ pub(crate) async fn answer_with_registry(
 
     let mut fix = None;
     let mut section = None;
-    let searches =
-        access::searches(&plugins.config, registry.source.as_ref(), registry.grant.as_ref());
+
+    let mut search = provider_search::Search {
+        provider: &provider.hello.id,
+        model,
+        offered: None,
+        denied: provider_search::denied(
+            &plugins.config,
+            registry.source.as_ref(),
+            registry.grant.as_ref(),
+        ),
+    };
 
     if let Some(source) = &registry.source {
         let installed = installed_plugins(plugins).await;
@@ -470,7 +482,6 @@ pub(crate) async fn answer_with_registry(
             scheduler,
             memory: memory_plugin.is_some() && tools_enabled,
             grants: grants(&plugins.config, source, tools_enabled, schedule_enabled),
-            search: searches,
             background: !registry.execution.interactive(),
             isolated,
             adjustable,
@@ -706,21 +717,16 @@ pub(crate) async fn answer_with_registry(
             .sum::<usize>()
             > 16 * 1024;
 
+    let bounds = &plugins.config.limits;
     let mut mistakes = 0;
 
-    for step in 0..=TOOL_STEPS {
+    for step in 0..=bounds.steps {
         if progress::offered(&registry.route.pace.borrow(), *kind.borrow())
             && !specs.iter().any(|spec| spec.name == progress::NAME)
         {
             registry.specs.push(progress::tool());
             specs.push(progress::tool());
         }
-
-        let mut request = if provider.supports(Capability::Context) {
-            context_request(*call, model, &messages, &specs, workspace)?
-        } else {
-            model_request(*call, model, &messages, &specs, workspace, provider.hello.protocol)?
-        };
 
         let queued = deadline.min(
             tokio::time::Instant::now()
@@ -787,9 +793,19 @@ pub(crate) async fn answer_with_registry(
             .into());
         }
 
+        // Only the admitted model tells whether it can search, so the request waits for it.
+        search.offered = provider.supports(Capability::Context).then_some(profile.search);
+        search.tell(&mut messages, session);
+
+        let mut request = if provider.supports(Capability::Context) {
+            context_request(*call, model, &messages, &specs, workspace)?
+        } else {
+            model_request(*call, model, &messages, &specs, workspace, provider.hello.protocol)?
+        };
+
         // A denial travels with the request, since compaction would otherwise turn search on
         // for a model that offers it.
-        if profile.search && !searches {
+        if profile.search && search.denied.is_some() {
             inference::forbid_search(&mut request, &profile)?;
         }
 
@@ -833,6 +849,8 @@ pub(crate) async fn answer_with_registry(
         } else {
             TURN_LIMIT
         };
+
+        let fixed = plugins.config.limits.turn(fixed);
 
         // Tools and operations keep the fixed bound; only waiting on the model learns.
         let legacy_bound = fixed;
@@ -898,8 +916,11 @@ pub(crate) async fn answer_with_registry(
             deadline.min(generation_started + Duration::from_millis(renewal.ceiling))
         });
 
+        // A person who took their time to approve an earlier step does not shorten this one.
+        let begun = started + registry.route.pace.borrow().waited();
+
         let operation_deadline =
-            if adaptive { deadline } else { deadline.min(started + legacy_bound) };
+            if adaptive { deadline } else { deadline.min(begun + legacy_bound) };
 
         let mut notes = Vec::new();
         let mut delivered = String::new();
@@ -930,7 +951,7 @@ pub(crate) async fn answer_with_registry(
         let host_thread = thread.map(str::to_owned);
         let host_notices = notices.clone();
         let host_tool_failures = tool_failures.clone();
-        let host_registry = ToolRegistry { held: true, ..registry.clone() };
+        let host_registry = ToolRegistry { held: true, until: None, ..registry.clone() };
         let host_turn_id = turn_id.clone();
         let host_scheduled_destination = scheduled_destination.clone();
 
@@ -1024,16 +1045,18 @@ pub(crate) async fn answer_with_registry(
         let mut receiver_closed = false;
 
         let reply = loop {
-            let legacy = allowance(if compaction && *kind.borrow() == routing::Kind::Fast {
+            let usual = if compaction && *kind.borrow() == routing::Kind::Fast {
                 TURN_LIMIT
             } else {
                 kind.borrow().limit()
-            });
+            };
+
+            let legacy = allowance(plugins.config.limits.turn(usual));
 
             let active_deadline = if adaptive {
                 generation_deadline
             } else {
-                deadline.min(started + legacy).min(accounting_deadline)
+                deadline.min(begun + legacy).min(accounting_deadline)
             };
 
             tokio::select! {
@@ -1252,7 +1275,7 @@ pub(crate) async fn answer_with_registry(
 
         tokens = tokens.saturating_add(parsed.output.unwrap_or_default());
 
-        if tokens > TOKEN_LIMIT {
+        if tokens > bounds.turn_tokens {
             return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Unknown)
                 .error("The turn exceeded its token limit.")
                 .into());
@@ -1267,7 +1290,7 @@ pub(crate) async fn answer_with_registry(
                 return Err(error.clone().into());
             }
 
-            if step == TOOL_STEPS {
+            if step == bounds.steps {
                 return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Unknown)
                     .error("The background step needs a completion checkpoint.")
                     .into());
@@ -1308,7 +1331,7 @@ pub(crate) async fn answer_with_registry(
             return Ok(parsed);
         }
 
-        if step == TOOL_STEPS {
+        if step == bounds.steps {
             return Err("The turn exceeded the tool step limit.".into());
         }
 
@@ -1411,11 +1434,16 @@ pub(crate) async fn answer_with_registry(
                 registry.workspace.hold().await;
             }
 
-            let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);
+            let turn = (!adaptive).then_some(started);
+            let tool_deadline =
+                registry.route.pace.borrow().deadline(turn, legacy_bound).min(deadline);
 
-            let output = tokio::time::timeout_at(
+            let output = progress::within(
+                &registry.route.pace,
                 tool_deadline,
-                execute_tool_with_registry(
+                deadline,
+                // On the heap, because the future is large and every turn holds it.
+                Box::pin(execute_tool_with_registry(
                     plugins,
                     &registry,
                     &turn_id,
@@ -1441,7 +1469,7 @@ pub(crate) async fn answer_with_registry(
                     scheduled_destination.as_ref(),
                     schedule_run_id,
                     tool_call,
-                ),
+                )),
             );
 
             let output = tokio::select! {
@@ -1449,11 +1477,11 @@ pub(crate) async fn answer_with_registry(
                 _ = stop.notified() => return Err("The turn was interrupted.".into()),
                 _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
                 result = output => match result {
-                    Ok(Ok(result)) => result,
+                    Some(Ok(result)) => result,
 
                     // A failure the tool reported is its answer for the model to act on; only a
                     // call left without an answer ends the turn, so it is never retried.
-                    Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
+                    Some(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
                         let reason = sentence(error.to_string());
 
                         record_tool_failure(tool_failures.as_ref(), &reason);
@@ -1461,9 +1489,9 @@ pub(crate) async fn answer_with_registry(
                         ToolResult::text(format!("The tool failed: {reason}"))
                     }
 
-                    Ok(Err(error)) => return Err(error),
+                    Some(Err(error)) => return Err(error),
 
-                    Err(_) => {
+                    None => {
                         if failed_tool.is_none()
                             && let Some(id) = registry.owners.get(name)
                         {

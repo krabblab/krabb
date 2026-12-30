@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod model;
 
 use krabb_core::{
@@ -21,7 +22,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(120)))
         .build()
         .map_err(|error| krabb_core::Error::Denied(format!("OpenAI client failed: {error}.")))?;
 
@@ -32,7 +33,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "openai".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: vec![],
+            commands: vec![krabb_http::models::command("openai", "OpenAI")],
         },
         move |request, emitter| {
             let client = client.clone();
@@ -64,6 +65,14 @@ async fn generate(
         )?;
 
         return Ok(Some(Response::ok(id, serde_json::to_value(profile)?)));
+    }
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "openai", "OpenAI")?;
+
+        let listed = catalog::list(client, &credential()?, &base_url()?).await?;
+
+        return Ok(Some(Response::ok(id, listed)));
     }
 
     if method == "check" {
@@ -182,9 +191,7 @@ fn credential() -> krabb_core::Result<String> {
     }
 
     if std::env::var("KRABB_KEYRING").ok().as_deref() == Some("1")
-        && let Ok(entry) = keyring::Entry::new("it.airscript.krabb", "openai")
-        && let Ok(value) = entry.get_password()
-        && !value.trim().is_empty()
+        && let Some(value) = krabb_keyring::password("openai")
     {
         return Ok(value);
     }

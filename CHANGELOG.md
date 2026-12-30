@@ -23,6 +23,8 @@ Semantic Versioning.
 - A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
 - Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
+- Choose a model from a list with Anthropic, OpenAI, Gemini, and OpenRouter, too, in setup, `/settings`, and `/model list`. Search a long one by a part of a name, such as `/model list opus`. Ollama lists its newest models first.
+- Change the limits of replies, commands, tasks, approvals, browsers, attachments, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
 
 ### Changed
 
@@ -30,6 +32,8 @@ Semantic Versioning.
 - Settings are grouped by topic, and updating moves yours to their new names for you.
 - The mainline channel is now called main, and installations on it move over by themselves.
 - Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
+- `krabb import` keeps client tokens and saved approvals, shows what it would add, change, and remove before it asks, and restarts a running Krabb. A channel, client, or role the Krabbfile no longer names goes together with its approvals and token, and so does an approval whose access or tools change, so Krabb asks again. An import that fails puts everything back, one that is cut off is named until you import again or undo it with `krabb doctor --fix`, and importing the same Krabbfile again changes nothing.
+- The time you take to approve an action no longer counts against it.
 - Krabb runs on older Linux releases, back to glibc 2.28, such as Debian 10 and RHEL 8.
 
 ### Security
@@ -38,6 +42,7 @@ Semantic Versioning.
 - `krabb update` installs only what Krabb's own release workflow built. It checks the signed proof of each release from 0.2.0 on before anything of it runs.
 - Official plugins come only from an index that Krabb's own workflow signed, and only with archives that our release workflow built.
 - Backups leave out the Codex sign-in of a Krabb installed as a system service, and the tokens of MCP servers. Keep backups made by 0.1.4 or earlier private, since they can hold both in readable form.
+- Another of your programs can no longer cut Krabb off from the keyring, or from the screen, with a message it does not know (RUSTSEC-2026-0724). Keys that are saved stay as they are.
 
 ### Fixed
 
@@ -48,9 +53,11 @@ Semantic Versioning.
 - A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
 - Krabb hears its name in a group in any script and case, not only in English.
 - Git shows file names in any language to the agent, instead of numeric codes.
+- Ask for a web search that cannot run, and Krabb says why and how to turn it on, instead of answering without a word about it.
 - A refused `sudo` password is recognized when the system is not in English.
 - The Windows service keeps its settings when Windows is not in English.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
+- A home restored without any plugins passes `krabb doctor`, instead of missing a folder.
 
 ## [0.1.4] - 2026-12-23
 

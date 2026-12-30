@@ -11,6 +11,10 @@ publish = false
 [dependencies]
 krabb-core.workspace = true
 krabb-date.workspace = true
+krabb-text.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+krabb-test.workspace = true

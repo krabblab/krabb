@@ -378,7 +378,7 @@ Keep these records with the task journals when you back up.
 | --- | --- |
 | Completed, acknowledged schedule runs | Expire after 30 days when new runs are published, with at most 1,000 tracked runs. |
 | Diagnostic schedule history | Holds excerpts, rotates per file at 256 KiB, and follows the diagnostics folder limits, so a schedule's file goes after 30 days without a run. |
-| Each diagnostics folder | 64 MiB, 1,000 files, and 30 days. |
+| Each diagnostics folder | 64 MiB, 1,000 files, and 30 days. `limits.log_mebibytes` and `limits.log_days` change them. |
 | Disposable cache files | 256 MiB, 1,000 files, and 30 days. |
 
 - Diagnostics and cache limits apply at daemon startup and every hour after.

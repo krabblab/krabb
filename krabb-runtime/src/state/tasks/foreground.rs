@@ -129,7 +129,7 @@ impl Store {
             if let Some(input) = input {
                 let source = store.sessions.get_mut(&input.session).unwrap();
                 source.messages.push(input);
-                compact_messages(&mut source.messages);
+                compact_messages(&mut source.messages, store.limits.messages);
             }
 
             if let Some(retire) = retire {
@@ -152,7 +152,7 @@ impl Store {
                     message
                 })
                 .collect();
-            compact_messages(&mut session.messages);
+            compact_messages(&mut session.messages, store.limits.messages);
             store.sessions.insert(task.id.clone(), session);
             store.tasks.insert(task.id.clone(), task);
         })?;
@@ -296,7 +296,7 @@ impl Store {
 
             if let Some(session) = store.sessions.get_mut(&message.session) {
                 session.messages.push(message);
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
                 session.updated = now();
                 session.status = "idle".into();
             }

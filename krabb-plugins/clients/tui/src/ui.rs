@@ -125,8 +125,6 @@ fn concurrent(count: usize) -> String {
     format!("{messages} arrived from elsewhere first, so Krabb saved your reply after them.")
 }
 
-/// How long the daemon keeps an approval request open.
-const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 /// How long after an interrupt a repeated Esc is still taken as part of it.
 const ESCAPE_GRACE: Duration = Duration::from_secs(1);
 /// Input events handled before the next redraw, so a burst of wheel ticks draws once.
@@ -306,6 +304,21 @@ struct HostLine {
     block: String,
 }
 
+/// An approval that the daemon issued.
+struct Issued {
+    /// What runs, in one line.
+    summary: String,
+    /// How long the daemon keeps it open.
+    life: Duration,
+}
+
+#[cfg(test)]
+impl From<&str> for Issued {
+    fn from(summary: &str) -> Self {
+        Self { summary: summary.into(), life: super::APPROVAL_LIFE }
+    }
+}
+
 #[derive(Default)]
 struct App {
     transcript: String,
@@ -416,7 +429,7 @@ struct App {
     dismissed_approvals: HashSet<String>,
     /// Approvals the daemon issued, by ID, with what each runs. Only these can be answered by
     /// a click, and the picker shows these summaries, never text read back from the transcript.
-    issued: HashMap<String, String>,
+    issued: HashMap<String, Issued>,
     /// When each approval prompt first appeared, so expired ones stop showing.
     approvals_seen: HashMap<String, Instant>,
     /// Saves the daemon refused, with their failed attempts, waiting for a retry.
@@ -1100,8 +1113,8 @@ where
 
                 crate::EngineEvent::ProviderMissing { notice, .. } => app.push_system(&notice),
 
-                crate::EngineEvent::Approval { id, summary, notice } => {
-                    app.issued.insert(id, summary);
+                crate::EngineEvent::Approval { id, summary, notice, life } => {
+                    app.issued.insert(id, Issued { summary, life });
                     app.push_system(&notice);
                 }
 

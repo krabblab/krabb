@@ -26,10 +26,27 @@ pub fn profile(model: &str, configured: &str) -> krabb_core::Result<Profile> {
     // The hosted search tool has a smaller context limit than long-context models.
     let tokens = if search { tokens.min(128000) } else { tokens };
 
-    let window = Window { tokens, output: 4096.min(tokens / 2) };
+    let window = Window {
+        tokens,
+        output: krabb_core::limits::reply_tokens().min(tokens / 2).min(longest(model)),
+    };
 
     window.input()?;
     Ok(Profile { execution: None, window: Some(window), compact: false, search })
+}
+
+/// The longest reply that a model accepts to be asked for, where that is below the longest one that
+/// a setting allows.
+fn longest(model: &str) -> u64 {
+    let starts = |name| model.starts_with(name);
+
+    if starts("gpt-4o") || starts("chatgpt-4o") || starts("gpt-5-chat") {
+        16_384
+    } else if starts("gpt-3.5") || starts("gpt-4-") || model == "gpt-4" {
+        4_096
+    } else {
+        u64::MAX
+    }
 }
 
 fn capacity(model: &str) -> u64 {
@@ -85,6 +102,8 @@ mod tests {
         assert!(!search("gpt-4.1-nano"));
 
         assert!(!search("custom"));
+        assert_eq!((longest("gpt-4o-mini"), longest("gpt-5-chat-latest")), (16_384, 16_384));
+        assert_eq!((longest("gpt-4-turbo"), longest("gpt-4.1")), (4_096, u64::MAX));
         assert_eq!(profile("custom", "").unwrap().window.unwrap().tokens, 4096);
         assert_eq!(profile("custom", "32768").unwrap().window.unwrap().tokens, 32768);
 

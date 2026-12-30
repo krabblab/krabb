@@ -76,14 +76,29 @@ These small, efficient defaults were verified against official catalogs on **202
   adapter defaults.
 - Codex sign-in pins Luna instead of inheriting the account's model default.
 
+### Choosing From A List
+
+Setup, `/settings` in the TUI, and `/model list` in every channel show the models your account or
+server offers. `krabb <provider> models` prints them, such as `krabb anthropic models`.
+
+- Anthropic, OpenAI, and Ollama list the newest models first. On your own Ollama server, those are
+  the ones that you pulled or changed last. OpenRouter lists the most popular first, and the other
+  lists keep the order of their provider.
+- To search a long list, send `/model list <part>`, or type a part of a name in setup or the TUI.
+- Anthropic marks the models it will retire as deprecated.
+- OpenRouter shows the models that answer with text and can use tools.
+- OpenAI and Gemini do not say which of their models hold a conversation, so names with a word such as
+  `image`, `tts`, or `embedding` are left out. With your own `KRABB_OPENAI_BASE_URL`, nothing is.
+- A model that is not in the list can still be typed.
+
 ### Output Limits
 
 | Route | Limits |
 | --- | --- |
-| Luna Chat Completions | Reasoning off, which tool calling requires. Completion tokens capped at 4096. |
-| Ollama | Thinking off unless you override it in setup. The selected default models cap generation at 4096 tokens. |
-| OpenRouter's DeepSeek default | Reasoning off. Output capped at 4096 tokens. |
-| Anthropic | Keeps its 4096-token output limit. |
+| Luna Chat Completions | Reasoning off, which tool calling requires. Completion tokens capped at 4096, or `limits.reply_tokens`. |
+| Ollama | Thinking off unless you override it in setup. The selected default models cap generation at 4096 tokens, or `limits.reply_tokens`. |
+| OpenRouter's DeepSeek default | Reasoning off. Output capped at 4096 tokens, or `limits.reply_tokens`. |
+| Anthropic | Keeps its 4096-token output limit, or `limits.reply_tokens`. |
 
 Ollama's
 [thinking and context controls](../krabb-plugins/intelligence/ollama/README.md#thinking-and-context)
@@ -219,7 +234,7 @@ OpenAI and Codex setup accept:
 
 - Budgeting uses a conservative text estimate, with allowances for templates, tool schemas,
   and images, not each model's exact tokenizer.
-- API adapters reserve up to 4096 output tokens, at most half a small context. Reasoning uses
+- API adapters reserve up to 4096 output tokens, or `limits.reply_tokens`, at most half a small context. Reasoning uses
   this space too.
 - Codex sign-in delegates generation limits to its harness.
 - Summarization is bounded to 16 batches within the turn deadline, with tools and search off.
@@ -258,11 +273,16 @@ it.
 - A role's own setting decides before its section's.
 - The model decides whether a request needs search. A link in an answer alone does not prove
   a search ran.
-- Krabb keeps source links in replies and tells the model whether search is allowed.
+- Krabb keeps source links in replies and tells the model whether search is on. When it is off,
+  the model knows why, and your Krabb says so with the fix: another model with `/model`, or the
+  narrowest setting that allows it and whom else that opens search to.
+- A provider plugin that does not describe its models leaves Krabb unable to tell. Krabb then
+  says only that, not that search is missing.
 
 > [!NOTE]
 > Krabb never installs or substitutes a separate search service when native search is
-> unavailable or not allowed.
+> unavailable or not allowed, and tells the model not to look for another one by itself. A search
+> tool you install, such as an MCP server, still works.
 
 | Provider | Native Search |
 | --- | --- |
@@ -274,7 +294,8 @@ it.
 | Ollama | No native chat search, and no fallback service. |
 | Local server | No native chat search, and no fallback service. |
 
-- Gemini 2 supports grounding only when no function tools are supplied.
+- Gemini 2 supports grounding only when no function tools are supplied, which is rare in a
+  conversation. Krabb then says that search is off. Choose Gemini 3 to have both.
 - OpenRouter's default web plugin is off, to prevent its third-party search fallback.
 - A compatible OpenAI API endpoint must implement Responses and native search for a model
   advertised as supporting them.
@@ -445,6 +466,8 @@ host checks it before dispatching an image turn.
 | `a2a` | Discovers and calls a remote A2A agent. |
 | `ag-ui` | Serves a loopback run endpoint with run, text, frontend tool-call, state snapshot, and error events. |
 
+- [OpenClaw](openclaw.md) shows a tested example with another agent, over all three protocols
+  it shares with Krabb.
 - These protocols connect compatible agents, and imply no compatibility with unrelated
   agent-specific interfaces. Each plugin's README lists its supported features and limits.
 - ACP and A2A coalesce updates after the first 255 notifications, keeping one final

@@ -55,7 +55,7 @@ pub(super) async fn endpoints(
             output: endpoint["max_completion_tokens"]
                 .as_u64()
                 .unwrap_or(4096)
-                .min(4096)
+                .min(krabb_core::limits::reply_tokens())
                 .min(tokens / 2),
         };
 
@@ -66,6 +66,8 @@ pub(super) async fn endpoints(
 
     Ok(native)
 }
+
+const DROPPED: &str = "no provider of this model offers it right now.";
 
 pub(super) async fn configure(
     client: &reqwest::Client,
@@ -82,7 +84,13 @@ pub(super) async fn configure(
 
     let native = endpoints(client, body["model"].as_str().unwrap_or_default(), key, base).await?;
 
+    // The model offered search when the host asked, and lost it since.
     if native.is_empty() {
+        let mut input = input.clone();
+
+        krabb_core::context::drop_search(&mut input.messages, DROPPED);
+        body["messages"] = messages(&input)?.into();
+
         return Ok(());
     }
 

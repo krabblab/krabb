@@ -341,7 +341,7 @@ async fn generate_on(
                     summarized(&input.messages)
                 ),
                 "config": {
-                    "web_search": if input.generation.is_none_or(|value| value.search && !value.summary) { "live" } else { "disabled" },
+                    "web_search": if input.generation.is_some_and(|value| value.search && !value.summary) { "live" } else { "disabled" },
                     "features": {
                         "shell_tool": false,
                         "browser_use": false,

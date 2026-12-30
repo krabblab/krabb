@@ -169,7 +169,7 @@ impl Store {
             if !session.messages.iter().any(|item| item.id == message.id) {
                 session.messages.push(message.clone());
 
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
             }
 
             session.inflight = Some(message);
@@ -303,7 +303,7 @@ impl Store {
             if let Some(session) = store.sessions.get_mut(session) {
                 session.messages.push(message);
 
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
 
                 session.updated = now();
                 session.status = "idle".into();

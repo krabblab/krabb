@@ -11,6 +11,7 @@ pub mod error;
 pub mod execution;
 pub mod failure;
 pub mod jsonl;
+pub mod limits;
 pub mod operation;
 pub mod plugin;
 pub mod policy;

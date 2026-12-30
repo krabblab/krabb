@@ -149,6 +149,7 @@ pub(crate) struct Verified {
     commands: Vec<krabb_core::types::CommandSpec>,
     image: updates::Image,
     env: Vec<(String, String)>,
+    history: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -239,6 +240,7 @@ fn verify(
         commands: expected_commands,
         image,
         env,
+        history: config.limits.messages,
     })
 }
 
@@ -248,6 +250,7 @@ impl Verified {
         let mut process = self.spawn(&self.env).await?;
 
         process.image = Some(self.image);
+        process.context.history = self.history;
 
         Ok(process)
     }
@@ -800,6 +803,8 @@ pub(crate) fn env_for(
     values.push(("KRABB_MODEL_PLUGIN".into(), provider));
     values.push(("KRABB_MODEL".into(), model));
 
+    values.extend(config.limits.environment(&manifest.id, &manifest.capabilities));
+
     if manifest.id == "scheduler" {
         values.retain(|(name, _)| name != "KRABB_HOME");
         values.push(("KRABB_HOME".into(), root.display().to_string()));
@@ -1126,10 +1131,7 @@ pub(crate) fn keyring_ready(name: &str) -> bool {
         return false;
     }
 
-    keyring::Entry::new("it.airscript.krabb", name)
-        .ok()
-        .and_then(|entry| entry.get_password().ok())
-        .is_some_and(|value| !value.trim().is_empty())
+    krabb_keyring::password(name).is_some()
 }
 
 pub(crate) fn file_credential_at(path: Option<&Path>, key: &Path, names: &[&str]) -> bool {

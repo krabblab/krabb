@@ -40,7 +40,7 @@ pub(super) fn configure(
     };
 
     if body["model"] == LOCAL || body["model"] == CLOUD {
-        body["options"] = serde_json::json!({"num_predict": 4096});
+        body["options"] = serde_json::json!({"num_predict": krabb_core::limits::reply_tokens()});
     }
 
     if let Some(thinking) = thinking {

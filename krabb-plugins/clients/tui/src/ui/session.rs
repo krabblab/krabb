@@ -16,7 +16,7 @@ impl App {
                     format!("A message can carry {} attachments.", crate::attachments::MAX);
                 forget(&attachment);
             } else if size > crate::attachments::LIMIT {
-                self.status = format!("{} is larger than 4 MiB.", attachment.name);
+                self.status = format!("{} is larger than 5 MiB.", attachment.name);
                 forget(&attachment);
             } else {
                 // Numbers run through the conversation, so a later message can name an earlier image.
@@ -122,13 +122,15 @@ impl App {
         let mut requests = Vec::new();
 
         for id in approval_prompts(&self.transcript)? {
-            if self.dismissed_approvals.contains(&id) || !self.issued.contains_key(&id) {
+            let Some(life) = self.issued.get(&id).map(|issued| issued.life) else { continue };
+
+            if self.dismissed_approvals.contains(&id) {
                 continue;
             }
 
             let seen = *self.approvals_seen.entry(id.clone()).or_insert(now);
 
-            if now.saturating_duration_since(seen) >= APPROVAL_LIFE {
+            if now.saturating_duration_since(seen) >= life {
                 self.approvals_seen.remove(&id);
                 self.dismissed_approvals.insert(id);
             } else {
@@ -568,8 +570,8 @@ impl App {
                 self.missing_provider = Some(provider);
             }
 
-            crate::EngineEvent::Approval { id, summary, notice } => {
-                self.issued.insert(id, summary);
+            crate::EngineEvent::Approval { id, summary, notice, life } => {
+                self.issued.insert(id, Issued { summary, life });
                 self.push_system(&notice);
             }
 
