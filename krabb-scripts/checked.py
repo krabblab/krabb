@@ -35,6 +35,7 @@ FIRST = {
     '0.1.2': 'ee62ebb9cc8f09ac5173e5b185953d34beb1b5650c6df6fbc88b56a38d18e327',
     '0.1.3': 'ddb1f5350e9bca579d6c5efdd1db226313d653f788ac10f38bb6e3c8e27698d2',
     '0.1.4': '8f3f0fd092edeee4863e12a2a422793677bdf468a1fb1aa7e898b7afa63d6e29',
+    '0.1.5': '545e44d65403d8c28545f2529c4bebee8386a91034d7db0e7c0aba9dcaf9b3bf',
 }
 
 # The release candidates of 0.1 are as old, and whoever names one still gets it. `krabb update`
