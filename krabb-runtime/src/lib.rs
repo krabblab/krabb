@@ -307,6 +307,7 @@ pub(crate) fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
 }
 
 const CLI_LIST_PAGE_SIZE: usize = 5;
+
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
