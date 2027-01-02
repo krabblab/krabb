@@ -208,6 +208,16 @@ generation, with a reason to split the request or change its authorized limit.
   inference call that never started.
 - Actual timeouts and interrupted calls keep their separate accounting and recovery.
 
+### Limits Of A Step
+
+A reply, or one step of a background task, ends at 8 rounds with tools, at 16 tool calls, or when
+all its calls together used twice the context of the model, and at least 128,000 tokens.
+
+- A task goes on by itself: it saves where it stands and starts a new step.
+- It stops only when two steps in a row bring nothing new, or when five in a row save nothing, and
+  says what it tried.
+- To cap what a whole task or a day may use, set a token cap.
+
 ### Token Caps
 
 | Setting | Caps |

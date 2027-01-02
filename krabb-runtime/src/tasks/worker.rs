@@ -371,6 +371,13 @@ async fn step(context: &Context, task: Task) -> Result<(), PluginError> {
 
     let unsafe_step = current.unsafe_step;
 
+    let reached = result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<Reached>())
+        .filter(|_| !unsafe_step && !current.uncertain)
+        .copied();
+
     if context.stop.is_signaled() && !unsafe_step {
         store.recover_task(&task.id)?;
 
@@ -387,6 +394,16 @@ async fn step(context: &Context, task: Task) -> Result<(), PluginError> {
                 &krabb_core::task::Run { id: task.id.clone(), generation: task.step },
                 &reply.text,
             )?;
+        }
+
+        _ if let Some(Reached { limit, inside }) = reached => {
+            let messages =
+                store.sessions.get(&task.id).map_or(&[][..], |session| &session.messages);
+
+            let progressed = inside || super::work::progressed(current, messages);
+            let reason = super::work::stopped(current, messages, limit);
+
+            store.continue_task(&task.id, progressed, &reason)?;
         }
 
         result if unsafe_step => {
@@ -468,7 +485,7 @@ async fn execute(
 
     let _boundary = context.plugins.lifecycle.read().await;
 
-    let user = Message {
+    let mut user = Message {
         id: format!("{}-step-{}", task.id, task.step),
         session: task.id.clone(),
         role: Role::User,
@@ -531,7 +548,16 @@ async fn execute(
             original.chain(recent).collect()
         };
 
+        let work = (!task.foreground)
+            .then(|| super::work::note(task, &store.sessions[&task.id].messages))
+            .flatten();
+
         store.begin_with_roles(&task.id, user.clone(), Vec::new())?;
+
+        // Only the model needs the note: the journal already holds everything in it.
+        if let Some(work) = work {
+            user.content.push(Content::Text { text: work });
+        }
 
         history.into_iter().chain([user]).collect()
     };
@@ -685,6 +711,11 @@ async fn execute(
     .await;
 
     drain.abort();
+
+    // At a limit the task goes on, and its next step reads each failure among the results.
+    if reply.as_ref().is_err_and(|error| error.is::<Reached>()) {
+        return reply.map(|reply| reply.model);
+    }
 
     // The step fails over any failed tool call, so the task never reports success over it, and
     // its reason names the failure instead of a generic error.

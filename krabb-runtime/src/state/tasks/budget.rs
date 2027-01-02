@@ -6,14 +6,16 @@ use krabb_core::{
 };
 
 #[derive(Debug)]
-pub(crate) struct TokensExhausted;
+pub(crate) struct TokensExhausted(pub u64);
 
 impl std::fmt::Display for TokensExhausted {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(concat!(
-            "The task's token allowance is exhausted. Its saved goal and artifacts remain; ",
-            "raise inference.task_tokens to continue."
-        ))
+        write!(
+            formatter,
+            "The task has used its token allowance of {} (`inference.task_tokens`). Its goal and \
+             results are saved. Raise the setting, then resume the task.",
+            self.0
+        )
     }
 }
 
@@ -163,7 +165,7 @@ impl Store {
 
         // A step must leave room for its output, so an exact fit is refused.
         if budget.tokens.remaining(tokens) <= estimate {
-            return Err(std::io::Error::other(TokensExhausted));
+            return Err(std::io::Error::other(TokensExhausted(tokens.unwrap_or_default())));
         }
 
         budget.tokens.estimated = budget.tokens.estimated.saturating_add(estimate);

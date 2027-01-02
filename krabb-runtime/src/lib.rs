@@ -89,6 +89,7 @@ mod isolation;
 mod krabfile;
 mod launch;
 mod lifecycle;
+mod limits;
 mod listing;
 mod live;
 mod locks;
@@ -305,9 +306,8 @@ pub(crate) fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
     encoded
 }
 
-const TOOL_STEPS: usize = 8;
-
 const CLI_LIST_PAGE_SIZE: usize = 5;
+
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
@@ -327,7 +327,6 @@ const PREVIEW_LINE_BYTES: usize = 240;
 const PREVIEW_ESCAPE_BYTES: usize = 6;
 const APPROVAL_TEXT_LIMIT: usize = 2_000;
 const TURN_LIMIT: std::time::Duration = krabb_core::plugin::TURN_LIMIT;
-const TOKEN_LIMIT: u64 = 128_000;
 const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024;
 const ARCHIVE_EXPANDED: u64 = 256 * 1024 * 1024;
 const ARCHIVE_FILES: usize = 10_000;
@@ -472,6 +471,8 @@ struct ToolRegistry {
     /// Whether the provider runs this turn's tools inside its own call, which holds the provider
     /// until the call returns, so a tool cannot ask it for anything more.
     held: bool,
+    /// Whether the step is at a limit, so only its checkpoint is left.
+    ending: bool,
     /// The personality change asked for while the provider was held, made once its call returns.
     deferred: Arc<Mutex<Option<personality::Deferred>>>,
     /// The workspace a task step locks at its first mutating tool.
@@ -717,6 +718,9 @@ pub(crate) struct Config {
     /// Secret variables plugins may declare alongside another plugin, or `*` for any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shares: Vec<String>,
+    /// The limits of one turn. The file cannot set them.
+    #[serde(skip)]
+    limits: limits::Limits,
 }
 
 impl Default for Config {
@@ -745,6 +749,7 @@ impl Default for Config {
             plugins: BTreeMap::new(),
             backups: backup::Retention::default(),
             shares: Vec::new(),
+            limits: limits::Limits::default(),
         }
     }
 }

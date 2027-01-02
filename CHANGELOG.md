@@ -5,6 +5,18 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.7] - 2027-01-02
+
+### Security
+
+- The D-Bus library is past a flaw that could make a service on it stop answering (RUSTSEC-2026-0752). Krabb offers no such service, so it was not affected.
+
+### Fixed
+
+- Background tasks save where they stand and go on by themselves when a step reaches a limit, instead of stopping halfway. A task stops only when two steps in a row bring nothing new, or when five in a row save nothing, and says what it tried.
+- A reply, or a step of a task, may use twice the context of its model, and at least 128,000 tokens. A finished answer is no longer thrown away for going over.
+- A stop at a limit says which limit it was, instead of asking you to retry.
+
 ## [0.1.6] - 2026-12-30
 
 ### Security
