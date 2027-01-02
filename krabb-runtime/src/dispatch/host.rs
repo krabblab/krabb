@@ -127,10 +127,29 @@ pub(crate) async fn host_tool_with_registry(
         return Ok(Response::fail(id, -32000, "Tool access is disabled for this channel."));
     }
 
-    let tool_call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // A step at its limit can always save where it stands.
+    let ending = name == tasks::CHECKPOINT;
 
-    if tool_call >= TOOL_CALLS {
-        return Ok(Response::fail(id, -32000, "The turn exceeded its tool-call limit."));
+    if registry.ending && !ending {
+        return Ok(Response::fail(
+            id,
+            -32000,
+            "The step is ending, so only `task_checkpoint` is left.",
+        ));
+    }
+
+    let tool_call = if ending {
+        calls.load(std::sync::atomic::Ordering::Relaxed)
+    } else {
+        calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    };
+
+    if tool_call >= TOOL_CALLS && !ending {
+        return Ok(Response::fail(
+            id,
+            -32000,
+            format!("The turn is at its limit of {TOOL_CALLS} tool calls."),
+        ));
     }
 
     if cancelled(sessions, session).unwrap_or(true) {

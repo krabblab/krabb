@@ -21,6 +21,14 @@ use std::cmp::Reverse;
 pub(crate) const LIMIT: usize = 64;
 pub(crate) const CHECKPOINT_LIMIT: usize = 32 * 1024;
 const UPDATE_INTERVAL: u64 = 60;
+/// Steps in a row that may end at a limit without anything new before the task stops.
+pub(crate) const STALL_LIMIT: u32 = 2;
+/// Steps in a row that may end at a limit without a checkpoint, whatever they found. It bounds
+/// what a confused model spends, and keeps each of their calls in the note for the next step.
+pub(crate) const UNSAVED_LIMIT: u32 = 5;
+pub(crate) const CHECKPOINT_SAVED: &str = "Checkpoint saved; this step has ended.";
+/// The answer to a checkpoint call that the host overtook with one of its own.
+const CHECKPOINT_UNSAVED: &str = "This checkpoint was not saved; the host ended this step.";
 const NOT_FOUND: &str = "Task not found.";
 
 pub(crate) use krabb_core::task::State as TaskStatus;
@@ -96,6 +104,15 @@ pub(crate) struct Task {
     pub unsafe_step: bool,
     #[serde(default)]
     pub uncertain: bool,
+    /// The last step that the model ended with a checkpoint. Records from before 0.1.7 lack it.
+    #[serde(default)]
+    pub checkpointed: Option<u64>,
+    /// Steps in a row that ended at a limit and brought nothing new.
+    #[serde(default)]
+    pub stalls: u32,
+    /// Steps in a row that ended at a limit without a checkpoint.
+    #[serde(default)]
+    pub unsaved: u32,
     #[serde(default)]
     pub commands: Vec<krabb_core::task::Receipt>,
     #[serde(default)]
@@ -701,6 +718,12 @@ impl Store {
             task.updated = now();
             task.revision = task.revision.saturating_add(1);
 
+            if model {
+                task.checkpointed = Some(task.step);
+                task.stalls = 0;
+                task.unsaved = 0;
+            }
+
             if let Some(message) = message
                 && (matches!(status, TaskStatus::Blocked | TaskStatus::Reporting)
                     || (message != task.last_notice
@@ -718,13 +741,75 @@ impl Store {
             }
 
             let receipt = format!("{id}-checkpoint-{}", store.tasks[id].revision);
-            host_receipt(
-                store,
-                id,
-                crate::tasks::CHECKPOINT,
-                &receipt,
-                "Checkpoint saved; this step has ended.",
-            );
+            let text = if model { CHECKPOINT_SAVED } else { CHECKPOINT_UNSAVED };
+
+            host_receipt(store, id, crate::tasks::CHECKPOINT, &receipt, text);
+        })
+    }
+
+    /// Lets a step end safely once every action in it has its saved answer: the next step reads
+    /// those answers, so it cannot repeat one without knowing.
+    pub fn settle_step(&mut self, run: &krabb_core::task::Run) -> std::io::Result<()> {
+        self.check_task_step(&run.id, run.generation)?;
+
+        let task = self.task(&run.id)?;
+
+        if task.uncertain || !task.unsafe_step {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            store.tasks.get_mut(&run.id).unwrap().unsafe_step = false;
+
+            if let Some(session) = store.sessions.get_mut(&run.id) {
+                session.phase = "safe".into();
+            }
+        })
+    }
+
+    /// Goes on in a new step after one that ended at a limit without a checkpoint. A task whose
+    /// steps bring nothing new, or never save where they stand, stops with REASON instead.
+    pub fn continue_task(
+        &mut self,
+        id: &str,
+        progressed: bool,
+        reason: &str,
+    ) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.status != TaskStatus::Running || task.unsafe_step || task.uncertain {
+            return Err(std::io::Error::other("The task cannot go on without a review."));
+        }
+
+        let stalls = if progressed { 0 } else { task.stalls.saturating_add(1) };
+
+        let unsaved = task.unsaved.saturating_add(1);
+        let undecided = task.undecided();
+
+        self.change(|store| {
+            let task = store.tasks.get_mut(id).unwrap();
+
+            task.stalls = stalls;
+            task.unsaved = unsaved;
+            task.failures = 0;
+            task.retry = None;
+            task.updated = now();
+            task.next = now().saturating_add(1);
+            task.revision = task.revision.saturating_add(1);
+
+            if undecided {
+                task.status = TaskStatus::Blocked;
+                Store::approval_notice(task);
+            } else if stalls >= STALL_LIMIT || unsaved >= UNSAVED_LIMIT {
+                task.status = TaskStatus::Blocked;
+                task.notice = Some(Notice {
+                    id: format!("{id}-event-{}", task.revision),
+                    text: reason.into(),
+                    model: false,
+                });
+            } else {
+                task.status = TaskStatus::Queued;
+            }
         })
     }
 

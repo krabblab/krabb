@@ -477,7 +477,10 @@ done
         if requested == super::super::TOOL_CALLS {
             assert_eq!(reply.unwrap().text, "done");
         } else {
-            assert_eq!(reply.unwrap_err().to_string(), "The turn exceeded its tool-call limit.");
+            assert_eq!(
+                reply.unwrap_err().to_string(),
+                "Turn limit reached: This reply reached its limit of 16 tool calls. Ask for less at once, or add `do it in the background`."
+            );
         }
 
         let transcript = sessions.lock().unwrap().sessions["local"].messages.clone();
