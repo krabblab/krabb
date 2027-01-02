@@ -23,14 +23,7 @@ impl std::fmt::Display for Limit {
 impl Limit {
     /// The error of a reply, which has no next step to go on in.
     pub fn error(self) -> PluginError {
-        // Nobody can raise this one, so it names another way out.
-        let advice = if matches!(self, Self::Calls(_)) {
-            " Ask for less at once, or add `do it in the background`."
-        } else {
-            ""
-        };
-
-        krabb_core::Error::Limit(format!("This reply reached its limit of {self}.{advice}")).into()
+        Box::new(Exceeded(self))
     }
 
     /// Asks the model for the checkpoint that ends its step.
@@ -44,6 +37,23 @@ impl Limit {
         )
     }
 }
+
+/// A reply ended at a limit. Nobody can raise it, so the message names the way out itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Exceeded(Limit);
+
+impl std::fmt::Display for Exceeded {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "This reply reached its limit of {}. Ask for less at once, or add \
+             `do it in the background`.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Exceeded {}
 
 /// A step ended at a limit without a usable checkpoint, and no action of the host is left open.
 #[derive(Clone, Copy, Debug)]
@@ -141,7 +151,8 @@ mod tests {
     fn every_limit_names_its_value() {
         assert_eq!(
             Limit::Tokens(128_000).error().to_string(),
-            "Turn limit reached: This reply reached its limit of 128000 tokens."
+            "This reply reached its limit of 128000 tokens. Ask for less at once, or add \
+             `do it in the background`."
         );
 
         assert_eq!(

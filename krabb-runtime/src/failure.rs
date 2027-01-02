@@ -30,7 +30,10 @@ pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> Failure {
         };
     }
 
-    if error.is::<inference::Refused>() || error.is::<accounting::Blocked>() {
+    if error.is::<inference::Refused>()
+        || error.is::<accounting::Blocked>()
+        || error.is::<tasks::Exceeded>()
+    {
         return Failure::new(Kind::Exhausted);
     }
 
@@ -95,6 +98,7 @@ pub(crate) fn retry(error: &(dyn std::error::Error + 'static), attempts: u32) ->
     if attempts > RETRY_LIMIT
         || error.is::<inference::Refused>()
         || error.is::<accounting::Blocked>()
+        || error.is::<tasks::Exceeded>()
     {
         return Retry::Never;
     }
@@ -159,6 +163,10 @@ pub(crate) fn restarts(failure: &tasks::Failure) -> bool {
 /// Describes a failed answer: actionable typed causes, otherwise the generic fallback.
 /// A queued automatic retry replaces the advice to retry so the user does not resend.
 pub(crate) fn reply(error: &(dyn std::error::Error + 'static), retrying: bool) -> String {
+    if error.is::<tasks::Exceeded>() {
+        return error.to_string();
+    }
+
     let failure = classify(error);
 
     let detail = match core(error) {
@@ -263,6 +271,19 @@ pub(crate) fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_at_its_limit_says_what_to_do_and_is_not_sent_again() {
+        let error = tasks::Limit::Rounds(8).error();
+
+        assert_eq!(
+            reply(error.as_ref(), false),
+            "This reply reached its limit of 8 rounds with tools. Ask for less at once, or add \
+             `do it in the background`."
+        );
+
+        assert_eq!(retry(error.as_ref(), 1), Retry::Never);
+    }
 
     #[test]
     fn final_refusals_stop_and_healthy_providers_are_not_restarted() {

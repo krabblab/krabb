@@ -18,7 +18,7 @@ pub(super) use control::{
 };
 
 pub(super) use foreground::{Answer, Failure, Foreground};
-pub(super) use limit::{Limit, Reached, Spent};
+pub(super) use limit::{Exceeded, Limit, Reached, Spent};
 pub(super) use worker::{Context, run};
 
 use super::*;

@@ -307,7 +307,6 @@ pub(crate) fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
 }
 
 const CLI_LIST_PAGE_SIZE: usize = 5;
-
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
@@ -718,7 +717,7 @@ pub(crate) struct Config {
     /// Secret variables plugins may declare alongside another plugin, or `*` for any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shares: Vec<String>,
-    /// The limits of one turn. The file cannot set them yet.
+    /// The limits of one turn. The file cannot set them.
     #[serde(skip)]
     limits: limits::Limits,
 }
